@@ -6,9 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: "pages"
@@ -18,9 +16,13 @@ jobs:
   build:
     name: Build Showcase (Pure Venta Engine)
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # gh-pages branch push only
     steps:
       - name: Checkout Source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install System Dependencies
         run: |
@@ -30,7 +32,7 @@ jobs:
       - name: Set up Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.93.1
+          toolchain: 1.99.1
 
       - name: Cache Cargo Dependencies
         uses: Swatinem/rust-cache@v2
@@ -40,7 +42,7 @@ jobs:
           gcc -c -O2 -fPIC runtime/vanta_rt.c -o runtime/vanta_rt.o
           ar rcs runtime/libvanta_rt.a runtime/vanta_rt.o
           rm -f runtime/vanta_rt.o
-          cargo build -p vanta_driver --release
+          cargo build --locked -p vanta_driver --release
           mkdir -p packages/vanta-lang/dist/bin packages/vanta-lang/dist/lib/vanta
           cp target/release/vanta packages/vanta-lang/dist/bin/vanta
           cp target/release/vantac packages/vanta-lang/dist/bin/vantac
@@ -85,6 +87,9 @@ jobs:
     name: Deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
