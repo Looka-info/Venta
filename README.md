@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ Vanta Programming Language
+# ⚡ Venta Programming Language
 
 **A Performance-First, Memory-Safe Systems Programming Language with a Custom SSA Optimizer, Multi-Platform Native Backends (x86-64 & AArch64), and a Self-Contained Pure-Rust Linker**
 
@@ -71,7 +71,7 @@ Experience the official Venta language showcase, live benchmark visualizer, rele
 - **Live Web Showcase (100% Pure Venta)**: Authored entirely in Venta ([`www/page.va`](www/page.va)) and served dynamically by the native Venta HTTP engine ([`www/server.va`](www/server.va)) or viewed via GitHub Pages ([`docs/index.html`](docs/index.html)).
 - **Native Pure Venta HTTP Engine**: Launch the HTTP server implemented 100% in pure Venta ([`www/server.va`](www/server.va)):
   ```bash
-  # Run directly via the Vanta CLI
+  # Run directly via the Venta CLI
   vanta run www/server.va
 
   # Or compile to a standalone native 37 KB executable:
@@ -263,7 +263,7 @@ Venta features an industrial-grade incremental compilation, fragment caching, an
 
 ## ⚡ Quick Installation
 
-Vanta can be installed globally using **Node/NPM**, a **1-line shell script**, or from **GitHub Releases**:
+Venta can be installed globally using **Node/NPM**, a **1-line shell script**, or from **GitHub Releases**:
 
 ### Option 1: Via Node / NPM (Recommended)
 ```bash
@@ -353,13 +353,13 @@ For custom prefixes and uninstallation steps, see the [Full Installation Guide](
 
 ## 🚀 Overview
 
-**Vanta** is a modern systems programming language designed from first principles. Unlike most new programming languages that rely on LLVM or Cranelift, Vanta implements its **own end-to-end toolchain in pure Rust and pure Vanta**:
+**Venta** is a modern systems programming language designed from first principles. Unlike most new programming languages that rely on LLVM or Cranelift, Venta implements its **own end-to-end toolchain in pure Rust and pure Venta**:
 
 - **Custom Frontend**: Handcrafted recursive descent parser with precedence climbing, strict semantic type checking, and compile-time affine borrow checking.
 - **Mid-Level IR (MIR)**: Static Single Assignment (SSA) form with control flow graphs (CFGs), basic blocks, and explicit terminator semantics.
 - **14-Pass Optimizer**: Inlining, Global Value Numbering (GVN), Dead Code Elimination (DCE), Loop Invariant Code Motion (LICM), Scalar Replacement of Aggregates (SROA), Loop Unrolling, Loop Peeling, Instruction Scheduling, Tail-Call Optimization (TCO), and Trace-Scheduled Machine Code Layout.
 - **Zero-Dependency Multi-Platform Backends**: Linear-scan physical register allocators, direct x86-64 and Apple Silicon AArch64 machine instruction encoders, and pure-Rust object file writers for Linux ELF64, Windows PE/COFF, and macOS Mach-O 64.
-- **Modular Pure-Vanta Native Compiler**: A complete modular compiler and code generator written in 100% pure Vanta ([`compiler/`](compiler/) and [`tools/self_host/`](tools/self_host/)) capable of self-compilation to System V AMD64 assembly.
+- **Modular Pure-Venta Native Compiler**: A complete modular compiler and code generator written in 100% pure Venta ([`compiler/`](compiler/) and [`tools/self_host/`](tools/self_host/)) capable of self-compilation to System V AMD64 assembly.
 
 ---
 
@@ -386,7 +386,7 @@ For custom prefixes and uninstallation steps, see the [Full Installation Guide](
 ```mermaid
 flowchart TD
     subgraph Frontend ["Compiler Frontend"]
-        SRC["Vanta Source (.va)"] --> LEX["Lexer (vanta_lexer)"]
+        SRC["Venta Source (.va)"] --> LEX["Lexer (vanta_lexer)"]
         LEX --> PARSE["Precedence Parser (vanta_parser)"]
         PARSE --> AST["Abstract Syntax Tree"]
         AST --> SEMA["Semantic Analysis & Borrow Checker (vanta_sema)"]
@@ -423,7 +423,7 @@ flowchart TD
 
 ## ⚡ 14-Pass SSA Optimization Pipeline
 
-Vanta features an aggressive, verifiable SSA optimization suite implemented in [`crates/vanta_mir/src/opt/`](crates/vanta_mir/src/opt/):
+Venta features an aggressive, verifiable SSA optimization suite implemented in [`crates/vanta_mir/src/opt/`](crates/vanta_mir/src/opt/):
 
 ```text
        [ MIR Lowering ]
@@ -462,7 +462,7 @@ All benchmark data below is independently reproduced and audited from the offici
 
 ```text
 =================================================================================================
- Optimization Pass Performance Multipliers (Vanta -O1 vs Vanta -O0)
+ Optimization Pass Performance Multipliers (Venta -O1 vs Venta -O0)
 =================================================================================================
  Unroll & Peel Workload : [4.19x Speedup]  ████████████████████████████████████████  (76% faster)
  SROA Workload          : [2.61x Speedup]  ███████████████████████                   (62% faster)
@@ -479,9 +479,9 @@ All benchmark data below is independently reproduced and audited from the offici
 
 ### Compilation Speed & Binary Footprint Comparison
 
-Vanta provides an exceptional balance of rapid iteration, compact executable footprints, and high runtime performance:
+Venta provides an exceptional balance of rapid iteration, compact executable footprints, and high runtime performance:
 
-| Metric | Vanta (v1.0-RC2) | Rust (`rustc 1.93.1 -O3`) | GCC (`gcc 15 -O3`) | Vanta Advantage |
+| Metric | Venta (v1.0-RC2) | Rust (`rustc 1.93.1 -O3`) | GCC (`gcc 15 -O3`) | Venta Advantage |
 |:---|:---:|:---:|:---:|:---|
 | **Compilation Speed** | **~0.24 s** | ~1.91 s | ~0.28 s | **8x faster compile times than Rust** |
 | **Binary Executable Size** | **~22.5 KB** | ~11.8 MB | ~16.0 KB | **520x smaller binary footprint** |
@@ -567,7 +567,7 @@ Comparison of kernel dispatch latency, memory overhead, cold compilation time, a
 
 *Median execution time across 5 independent runs per workload (lower is better):*
 
-| Benchmark Workload | Vanta -O0 | Vanta -O1 (Full Opt) | GCC -O3 | Rust -O3 | Optimization Gain |
+| Benchmark Workload | Venta -O0 | Venta -O1 (Full Opt) | GCC -O3 | Rust -O3 | Optimization Gain |
 |:---|:---:|:---:|:---:|:---:|:---:|
 | `unroll_peel_workload` | 81.08 ms | **19.36 ms** | 6.12 ms | 7.89 ms | **4.19x** |
 | `sroa_workload` | 77.57 ms | **29.75 ms** | 6.03 ms | 7.86 ms | **2.61x** |
@@ -589,7 +589,7 @@ Comparison of kernel dispatch latency, memory overhead, cold compilation time, a
 
 ## 🛠 Self-Hosted Native Compiler & Modular Backend
 
-Vanta includes a modular compiler toolchain written **100% in pure Vanta** ([`compiler/`](compiler/) and [`tools/self_host/`](tools/self_host/)):
+Venta includes a modular compiler toolchain written **100% in pure Venta** ([`compiler/`](compiler/) and [`tools/self_host/`](tools/self_host/)):
 
 ```mermaid
 flowchart LR
@@ -602,7 +602,7 @@ flowchart LR
         VA_SRC -->|Produces| S1_BIN["Stage 1 Native Binary (bin/vanta)"]
     end
 
-    subgraph NativePipeline ["Stage 1: Pure Vanta Native Backend Pipeline"]
+    subgraph NativePipeline ["Stage 1: Pure Venta Native Backend Pipeline"]
         S1_BIN -->|Parses AST and Symbols| FRONT["Compiler Frontend"]
         FRONT -->|Delegates to| BACKEND["Native Backend (backend.va)"]
         BACKEND -->|16-Byte Aligned FrameLayout| STACK["System V AMD64 Stack Manager"]
@@ -611,15 +611,15 @@ flowchart LR
     end
 ```
 
-### Pure Vanta Native Backend Features:
+### Pure Venta Native Backend Features:
 - **Physical Register Map & Calling Convention:** Full System V AMD64 ABI registers (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, `rax`, `rsp`, `rbp`) and condition codes.
 - **Strict 16-Byte Stack Frame Alignment:** Dynamic frame layout calculation (`FrameLayout`) guaranteeing compliance across nested function calls without SSE/vector ABI faults.
 - **Security Compliant Directives:** Emits `.section .note.GNU-stack,"",@progbits` ensuring non-executable stack flags and zero linker warnings.
-- **Machine Code & ELF64 Reference:** Pure Vanta encoding helpers for x86-64 REX prefix bytes, ModR/M addressing bytes, SIB bytes, and ELF64 header metadata.
+- **Machine Code & ELF64 Reference:** Pure Venta encoding helpers for x86-64 REX prefix bytes, ModR/M addressing bytes, SIB bytes, and ELF64 header metadata.
 
 ### Verified Test Suite:
 Run via [`scripts/test_self_hosted_compiler.sh`](scripts/test_self_hosted_compiler.sh):
-- `backend_test.va`: Pure Vanta native backend unit tests (**PASS**, exit `100`)
+- `backend_test.va`: Pure Venta native backend unit tests (**PASS**, exit `100`)
 - `01_return_42.va`: Basic exit code return (**PASS**, exit `42`)
 - `02_arithmetic.va`: Binary expressions & parentheses (**PASS**, exit `40`)
 - `03_while_loop.va`: Mutable iteration & accumulation (**PASS**, exit `55`)
@@ -636,7 +636,7 @@ Run via [`scripts/test_self_hosted_compiler.sh`](scripts/test_self_hosted_compil
 ## 💻 Language Tour & Examples
 
 ### 1. Ownership and Affine Borrowing
-Vanta strictly enforces ownership rules at compile time:
+Venta strictly enforces ownership rules at compile time:
 
 ```rust
 struct Buffer {
@@ -855,7 +855,7 @@ pub fn handle_request(req: &mut Request) -> Response {
 
 ## 🎨 VS Code Editor Support & File Icons
 
-Official language support, syntax grammar, and **3D gold lightning file icons** for Vanta (`.va`, `.vanta` files) is located in [`editors/vscode/`](editors/vscode/):
+Official language support, syntax grammar, and **3D gold lightning file icons** for Venta (`.va`, `.vanta` files) is located in [`editors/vscode/`](editors/vscode/):
 
 - **⚡ Official Vanta File Icons**: Automatically decorates all `.va` and `.vanta` files with the glowing 3D faceted lightning mark in VS Code's file tree, open tabs, breadcrumbs, and search pickers.
 - **🎨 Dark & Light Adaptive**: Radiant gold vector icon (`vanta-file-icon-dark.svg`) for dark themes and rich amber-bronze (`vanta-file-icon-light.svg`) for light themes.
@@ -957,7 +957,7 @@ cargo test -p vanta_driver --test collections_tests
 # Run self-hosted compiler test suite (10 tests + backend unit test)
 ./scripts/test_self_hosted_compiler.sh
 
-# Build pure Vanta self-hosted compiler binary (bin/vanta)
+# Build pure Venta self-hosted compiler binary (bin/vanta)
 ./scripts/build_self_hosted_compiler.sh
 
 # Run clean-prefix evaluation and packaging tests
@@ -976,14 +976,14 @@ Venta/
 ├── Cargo.toml                       # Virtual workspace root
 ├── package.json                     # NPM distribution manifest (vanta-lang)
 ├── rust-toolchain.toml              # Toolchain pinning (stable 1.93.1)
-├── compiler/                        # Modular Native Compiler in Pure Vanta (.va)
-│   ├── main.va                      # Pure Vanta compiler CLI driver
+├── compiler/                        # Modular Native Compiler in Pure Venta (.va)
+│   ├── main.va                      # Pure Venta compiler CLI driver
 │   ├── parser.va                    # Recursive descent parser & AST
 │   ├── backend.va                   # System V AMD64 ABI & x86-64 code generator
 │   ├── lexer.va                     # Lexical scanner & token matchers
 │   ├── tokens.va                    # Token definitions
 │   ├── symtab.va                    # Symbol table & stack slot offsets
-│   └── opt.va                       # Pure Vanta constant folding & reductions
+│   └── opt.va                       # Pure Venta constant folding & reductions
 ├── packages/vanta-lang/             # Official NPM distribution package
 │   ├── package.json                 # vanta-lang manifest
 │   ├── bin/                         # Node.js CLI wrappers (vanta, vantac)
@@ -1033,8 +1033,8 @@ Venta/
 │   ├── main.va                      # Page engine runner & evaluator
 │   └── server.va                    # Native pure Venta HTTP server
 ├── tools/self_host/                 # Self-hosted compiler and backend verification
-│   ├── vanta_c.va                   # Self-hosting compiler in pure Vanta
-│   ├── backend.va                   # Modular native backend in pure Vanta
+│   ├── vanta_c.va                   # Self-hosting compiler in pure Venta
+│   ├── backend.va                   # Modular native backend in pure Venta
 │   ├── backend_test.va              # Native backend verification test
 │   └── tests/                       # 10 native assembly verification programs
 ├── tests/                           # Multi-platform packaging and installer tests
@@ -1052,4 +1052,4 @@ Venta/
 
 ## 📄 License
 
-Vanta is licensed under the [MIT License](LICENSE).
+Venta is licensed under the [MIT License](LICENSE).

@@ -187,16 +187,15 @@ impl Inliner {
     ) {
         let mut next_val_id = caller.max_value_id() + 1;
         let mut next_block_id = caller.max_block_id() + 1;
-        let mut next_slot_id = caller.slots.iter().map(|s| s.id.0).max().unwrap_or(0) + 1;
+        let first_slot_id = caller.slots.iter().map(|s| s.id.0).max().unwrap_or(0) + 1;
 
         let mut val_map: HashMap<ValueId, ValueId> = HashMap::new();
         let mut block_map: HashMap<BlockId, BlockId> = HashMap::new();
         let mut slot_map: HashMap<SlotId, SlotId> = HashMap::new();
 
         // 1. Remap all callee slots and clone them into caller
-        for slot in &callee.slots {
-            let new_slot_id = SlotId(next_slot_id);
-            next_slot_id += 1;
+        for (i, slot) in callee.slots.iter().enumerate() {
+            let new_slot_id = SlotId(first_slot_id + i as u32);
             slot_map.insert(slot.id, new_slot_id);
             caller.slots.push(LocalSlot {
                 id: new_slot_id,

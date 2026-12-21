@@ -96,11 +96,9 @@ impl LoopUnrolling {
                                 then_block,
                                 else_block,
                                 ..
-                            }) => {
-                                if check_succ(*then_block) || check_succ(*else_block) {
-                                    has_unsupported_exit = true;
-                                    break;
-                                }
+                            }) if (check_succ(*then_block) || check_succ(*else_block)) => {
+                                has_unsupported_exit = true;
+                                break;
                             }
                             _ => {}
                         }
@@ -127,15 +125,10 @@ impl LoopUnrolling {
                         cond,
                         then_block,
                         else_block,
-                    }) => {
-                        if loop_info.blocks.contains(then_block)
-                            && !loop_info.blocks.contains(else_block)
-                        {
-                            (*cond, *then_block, *else_block)
-                        } else {
-                            stats.loops_rejected += 1;
-                            continue;
-                        }
+                    }) if loop_info.blocks.contains(then_block)
+                        && !loop_info.blocks.contains(else_block) =>
+                    {
+                        (*cond, *then_block, *else_block)
                     }
                     _ => {
                         stats.loops_rejected += 1;

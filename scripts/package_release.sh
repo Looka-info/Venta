@@ -71,10 +71,10 @@ if [ -z "${RELEASE_BIN_DIR}" ] || [ ! -f "${RELEASE_BIN_DIR}/release/vantac" ]; 
 fi
 
 # Copy binaries
-cp -p "${RELEASE_BIN_DIR}/release/vantac" "${STAGE_DIR}/bin/vantac"
-cp -p "${RELEASE_BIN_DIR}/release/vanta" "${STAGE_DIR}/bin/vanta"
+cp "${RELEASE_BIN_DIR}/release/vantac" "${STAGE_DIR}/bin/vantac"
+cp "${RELEASE_BIN_DIR}/release/vanta" "${STAGE_DIR}/bin/vanta"
 if [ -f "${RELEASE_BIN_DIR}/release/ventanext-gen" ]; then
-    cp -p "${RELEASE_BIN_DIR}/release/ventanext-gen" "${STAGE_DIR}/bin/ventanext-gen"
+    cp "${RELEASE_BIN_DIR}/release/ventanext-gen" "${STAGE_DIR}/bin/ventanext-gen"
     chmod 0755 "${STAGE_DIR}/bin/ventanext-gen"
 fi
 chmod 0755 "${STAGE_DIR}/bin/vantac" "${STAGE_DIR}/bin/vanta"
@@ -89,11 +89,11 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 
 # Copy runtime archive
-cp -p "${REPO_ROOT}/runtime/libvanta_rt.a" "${STAGE_DIR}/lib/vanta/libvanta_rt.a"
+cp "${REPO_ROOT}/runtime/libvanta_rt.a" "${STAGE_DIR}/lib/vanta/libvanta_rt.a"
 chmod 0644 "${STAGE_DIR}/lib/vanta/libvanta_rt.a"
 
 # Copy standard library
-cp -r -p "${REPO_ROOT}/library/std/"* "${STAGE_DIR}/lib/vanta/std/"
+cp -r "${REPO_ROOT}/library/std/"* "${STAGE_DIR}/lib/vanta/std/"
 find "${STAGE_DIR}/lib/vanta/std" -type f -exec chmod 0644 {} +
 find "${STAGE_DIR}/lib/vanta/std" -type d -exec chmod 0755 {} +
 
@@ -101,29 +101,29 @@ find "${STAGE_DIR}/lib/vanta/std" -type d -exec chmod 0755 {} +
 if [ -d "${REPO_ROOT}/templates" ]; then
     echo "--> Packaging VentaNext official website templates..."
     mkdir -p "${STAGE_DIR}/share/ventanext/templates"
-    cp -r -p "${REPO_ROOT}/templates/"* "${STAGE_DIR}/share/ventanext/templates/"
+    cp -r "${REPO_ROOT}/templates/"* "${STAGE_DIR}/share/ventanext/templates/"
     find "${STAGE_DIR}/share/ventanext/templates" -type f -exec chmod 0644 {} +
     find "${STAGE_DIR}/share/ventanext/templates" -type d -exec chmod 0755 {} +
 fi
 
 # Copy installer and uninstaller scripts
-cp -p "${REPO_ROOT}/scripts/install.sh" "${STAGE_DIR}/install.sh"
-cp -p "${REPO_ROOT}/scripts/uninstall.sh" "${STAGE_DIR}/uninstall.sh"
+cp "${REPO_ROOT}/scripts/install.sh" "${STAGE_DIR}/install.sh"
+cp "${REPO_ROOT}/scripts/uninstall.sh" "${STAGE_DIR}/uninstall.sh"
 chmod 0755 "${STAGE_DIR}/install.sh" "${STAGE_DIR}/uninstall.sh"
 
 # Copy docs and license
 if [ -f "${REPO_ROOT}/README.md" ]; then
-    cp -p "${REPO_ROOT}/README.md" "${STAGE_DIR}/README.md"
+    cp "${REPO_ROOT}/README.md" "${STAGE_DIR}/README.md"
 fi
 if [ -f "${REPO_ROOT}/LICENSE" ]; then
-    cp -p "${REPO_ROOT}/LICENSE" "${STAGE_DIR}/LICENSE"
+    cp "${REPO_ROOT}/LICENSE" "${STAGE_DIR}/LICENSE"
 fi
 
 # Copy examples
 if [ -d "${REPO_ROOT}/examples" ]; then
     echo "--> Packaging example programs..."
     mkdir -p "${STAGE_DIR}/examples"
-    cp -rp "${REPO_ROOT}/examples/"* "${STAGE_DIR}/examples/"
+    cp -r "${REPO_ROOT}/examples/"* "${STAGE_DIR}/examples/"
 fi
 
 # 4. Create compressed distribution tarball
@@ -146,18 +146,18 @@ fi
 
 # 6. Copy standalone binaries for direct download
 if [ "${TARGET}" = "x86_64-unknown-linux-gnu" ]; then
-    cp -p "${RELEASE_BIN_DIR}/release/vanta" "${DIST_DIR}/vanta-linux-x86_64"
-    cp -p "${RELEASE_BIN_DIR}/release/vantac" "${DIST_DIR}/vantac-linux-x86_64"
+    cp "${RELEASE_BIN_DIR}/release/vanta" "${DIST_DIR}/vanta-linux-x86_64"
+    cp "${RELEASE_BIN_DIR}/release/vantac" "${DIST_DIR}/vantac-linux-x86_64"
     if [ -f "${RELEASE_BIN_DIR}/release/ventanext-gen" ]; then
-        cp -p "${RELEASE_BIN_DIR}/release/ventanext-gen" "${DIST_DIR}/ventanext-gen-linux-x86_64"
+        cp "${RELEASE_BIN_DIR}/release/ventanext-gen" "${DIST_DIR}/ventanext-gen-linux-x86_64"
         chmod 0755 "${DIST_DIR}/ventanext-gen-linux-x86_64"
     fi
     chmod 0755 "${DIST_DIR}/vanta-linux-x86_64" "${DIST_DIR}/vantac-linux-x86_64"
 elif [ "${TARGET}" = "aarch64-apple-darwin" ]; then
-    cp -p "${RELEASE_BIN_DIR}/release/vanta" "${DIST_DIR}/vanta-macos-arm64"
-    cp -p "${RELEASE_BIN_DIR}/release/vantac" "${DIST_DIR}/vantac-macos-arm64"
+    cp "${RELEASE_BIN_DIR}/release/vanta" "${DIST_DIR}/vanta-macos-arm64"
+    cp "${RELEASE_BIN_DIR}/release/vantac" "${DIST_DIR}/vantac-macos-arm64"
     if [ -f "${RELEASE_BIN_DIR}/release/ventanext-gen" ]; then
-        cp -p "${RELEASE_BIN_DIR}/release/ventanext-gen" "${DIST_DIR}/ventanext-gen-macos-arm64"
+        cp "${RELEASE_BIN_DIR}/release/ventanext-gen" "${DIST_DIR}/ventanext-gen-macos-arm64"
         chmod 0755 "${DIST_DIR}/ventanext-gen-macos-arm64"
         if [ "$(uname -s)" = "Darwin" ]; then
             codesign -s - -f "${DIST_DIR}/ventanext-gen-macos-arm64" 2>/dev/null || true

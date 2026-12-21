@@ -682,12 +682,13 @@ impl Mem2Reg {
                                     break;
                                 }
                             }
-                            Terminator::Return(Some(val)) if *val == load_dest => {
-                                if def_block != block.id && !dom_tree.dominates(def_block, block.id)
-                                {
-                                    slot_is_safe = false;
-                                    break;
-                                }
+                            Terminator::Return(Some(val))
+                                if *val == load_dest
+                                    && def_block != block.id
+                                    && !dom_tree.dominates(def_block, block.id) =>
+                            {
+                                slot_is_safe = false;
+                                break;
                             }
                             _ => {}
                         }

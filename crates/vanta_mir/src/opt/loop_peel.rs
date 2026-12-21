@@ -99,16 +99,11 @@ impl LoopPeeling {
                         cond,
                         then_block,
                         else_block,
-                    }) => {
-                        if loop_info.blocks.contains(then_block)
-                            && !loop_info.blocks.contains(else_block)
-                            && *else_block == loop_info.exits[0].1
-                        {
-                            (*cond, *then_block, *else_block)
-                        } else {
-                            stats.candidates_rejected += 1;
-                            continue;
-                        }
+                    }) if loop_info.blocks.contains(then_block)
+                        && !loop_info.blocks.contains(else_block)
+                        && *else_block == loop_info.exits[0].1 =>
+                    {
+                        (*cond, *then_block, *else_block)
                     }
                     _ => {
                         stats.candidates_rejected += 1;

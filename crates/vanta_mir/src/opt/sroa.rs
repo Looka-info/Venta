@@ -267,10 +267,10 @@ impl Sroa {
         for block in &func.blocks {
             for inst in &block.instructions {
                 match inst {
-                    Instruction::Store { slot, .. } | Instruction::Load { slot, .. } => {
-                        if *slot == slot_id {
-                            return false;
-                        }
+                    Instruction::Store { slot, .. } | Instruction::Load { slot, .. }
+                        if *slot == slot_id =>
+                    {
+                        return false;
                     }
                     _ => {}
                 }

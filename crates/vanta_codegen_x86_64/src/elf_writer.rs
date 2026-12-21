@@ -89,6 +89,7 @@ impl Elf64Writer {
         let sh_symtab_name = add_shstr(".symtab");
         let sh_strtab_name = add_shstr(".strtab");
         let sh_shstrtab_name = add_shstr(".shstrtab");
+        let sh_gnu_stack_name = add_shstr(".note.GNU-stack");
 
         // String table for symbols (.strtab)
         let mut strtab = vec![0u8];
@@ -170,6 +171,9 @@ impl Elf64Writer {
         let sec_strtab = next_sec;
         next_sec += 1;
         let sec_shstrtab = next_sec;
+        next_sec += 1;
+        // .note.GNU-stack: marks the stack non-executable for the system
+        // linker, which otherwise warns and may imply an executable stack.
         next_sec += 1;
 
         let num_sections = next_sec as usize;
@@ -841,6 +845,9 @@ impl Elf64Writer {
             1,
             0,
         );
+
+        // .note.GNU-stack (SHT_PROGBITS = 1, no flags = non-executable stack)
+        write_shdr(sh_gnu_stack_name, 1, 0, 0, 0, 0, 0, 1, 0);
 
         out
     }

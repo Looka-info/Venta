@@ -1396,14 +1396,12 @@ impl CompilerSession {
                         ));
                     }
                 }
-                vanta_target::Os::Linux => {
-                    if fmt == vanta_linker::input::InputFormat::CoffAmd64 {
-                        return Err(format!(
+                vanta_target::Os::Linux if fmt == vanta_linker::input::InputFormat::CoffAmd64 => {
+                    return Err(format!(
                             "Incompatible runtime archive '{}' for target '{}': expected ELF64 (0x457f), found IMAGE_FILE_MACHINE_AMD64 (0x8664)",
                             path.display(),
                             target_spec.triple
                         ));
-                    }
                 }
                 _ => {}
             }

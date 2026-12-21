@@ -4,6 +4,35 @@ use vanta_driver::{
     CompilerOptions, CompilerSession, DiagnosticFormat, EmitTarget, LinkerKind, OptLevel,
 };
 
+/// Read one complete HTTP request. TCP may deliver headers and body in
+/// separate packets, so a single `read` is not enough: keep reading until
+/// the header terminator plus the full Content-Length body have arrived.
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    use std::io::Read;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut data: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&data[..pos]).to_lowercase();
+            let content_length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if data.len() >= pos + 4 + content_length {
+                break;
+            }
+        }
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => data.extend_from_slice(&buf[..n]),
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&data).into_owned()
+}
+
 #[test]
 fn test_ffi_libc_abs() {
     let temp_dir = tempfile::tempdir().unwrap();
@@ -1143,10 +1172,8 @@ fn test_curl_post_request_and_custom_headers() {
 
     std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
-            use std::io::{Read, Write};
-            let mut buf = [0u8; 2048];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
+            use std::io::Write;
+            let req = read_http_request(&mut stream);
             assert!(
                 req.starts_with("POST "),
                 "Expected POST method, got: {}",
@@ -1267,10 +1294,8 @@ fn test_curl_post_streaming_read_callback() {
 
     std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
-            use std::io::{Read, Write};
-            let mut buf = [0u8; 2048];
-            let n = stream.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
+            use std::io::Write;
+            let req = read_http_request(&mut stream);
             assert!(
                 req.starts_with("POST "),
                 "Expected POST method, got: {}",

@@ -132,15 +132,10 @@ impl LoopVectorizer {
                     cond,
                     then_block,
                     else_block,
-                }) => {
-                    if loop_info.blocks.contains(then_block)
-                        && !loop_info.blocks.contains(else_block)
-                    {
-                        (*cond, *then_block, *else_block)
-                    } else {
-                        stats.rejected_unsupported += 1;
-                        continue;
-                    }
+                }) if loop_info.blocks.contains(then_block)
+                    && !loop_info.blocks.contains(else_block) =>
+                {
+                    (*cond, *then_block, *else_block)
                 }
                 _ => {
                     stats.rejected_unsupported += 1;
@@ -451,10 +446,8 @@ impl LoopVectorizer {
                                 return true;
                             }
                         }
-                        Terminator::Return(Some(val)) => {
-                            if loop_defs.contains(val) {
-                                return true;
-                            }
+                        Terminator::Return(Some(val)) if loop_defs.contains(val) => {
+                            return true;
                         }
                         _ => {}
                     }
@@ -680,10 +673,8 @@ impl LoopVectorizer {
                         slot,
                         index,
                         elem_size,
-                    } => {
-                        if *dest == addr_val && *index == iv_dest && *elem_size == 8 {
-                            return Some(BaseLocation::Slot(*slot));
-                        }
+                    } if *dest == addr_val && *index == iv_dest && *elem_size == 8 => {
+                        return Some(BaseLocation::Slot(*slot));
                     }
                     _ => {}
                 }

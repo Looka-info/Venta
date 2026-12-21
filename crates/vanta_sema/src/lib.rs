@@ -6160,10 +6160,10 @@ impl SemanticAnalyzer {
                         PatternKind::Wildcard | PatternKind::Ident(_) => {
                             covered_all = true;
                         }
-                        PatternKind::Int(v) => {
-                            if !seen_ints.insert(*v) && first_redundant.is_none() {
-                                first_redundant = Some(arm.span);
-                            }
+                        PatternKind::Int(v)
+                            if !seen_ints.insert(*v) && first_redundant.is_none() =>
+                        {
+                            first_redundant = Some(arm.span);
                         }
                         _ => {}
                     }

@@ -135,10 +135,8 @@ fn test_sched_preserves_memory_effects_and_call_barriers() {
                 Instruction::Call { callee, .. } if callee == "side_effect" => {
                     call_seen = true;
                 }
-                Instruction::Store { .. } => {
-                    if call_seen {
-                        store_after_call = true;
-                    }
+                Instruction::Store { .. } if call_seen => {
+                    store_after_call = true;
                 }
                 _ => {}
             }

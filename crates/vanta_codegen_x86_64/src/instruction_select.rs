@@ -113,12 +113,11 @@ impl<'a> InstructionSelector<'a> {
                                 changed = true;
                             }
                         }
-                        Instruction::Phi { dest, inputs, .. } => {
+                        Instruction::Phi { dest, inputs, .. }
                             if inputs.iter().any(|(_, v)| stack_ptrs.contains(v))
-                                && stack_ptrs.insert(*dest)
-                            {
-                                changed = true;
-                            }
+                                && stack_ptrs.insert(*dest) =>
+                        {
+                            changed = true;
                         }
                         _ => {}
                     }

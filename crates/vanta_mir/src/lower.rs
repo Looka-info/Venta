@@ -1082,11 +1082,7 @@ impl<'a> MirLowerer<'a> {
         }
         match stmt {
             Stmt::Let {
-                name,
-                ty: _,
-                init,
-                span: _,
-                ..
+                name, ty: _, init, ..
             } => {
                 let ty = if let Some(sym) = self.sema.symbols.values().find(|s| s.span == name.span)
                 {
@@ -4550,30 +4546,27 @@ impl<'a> MirLowerer<'a> {
                                     self.emit(Instruction::Store { slot: b_slot, val });
                                 }
                             }
-                            PatternKind::Wildcard => {
-                                if f_ty.needs_drop(&self.sema.structs, &self.sema.enums) {
-                                    let temp_name = format!("_wildcard_{}", self.next_val);
-                                    let temp_slot = self.new_slot(temp_name.clone(), f_ty.clone());
-                                    self.drop_scopes.last_mut().unwrap().push(DropCandidate {
-                                        slot: temp_slot,
-                                        ty: f_ty.clone(),
-                                        name: temp_name,
-                                        is_moved: false,
-                                    });
-                                    let dst_ptr = self.new_value();
-                                    self.emit(Instruction::SlotAddr {
-                                        dest: dst_ptr,
-                                        slot: temp_slot,
-                                    });
-                                    self.copy_bytes(
-                                        field_ptr,
-                                        dst_ptr,
-                                        f_ty.size_with_context(
-                                            &self.sema.structs,
-                                            &self.sema.enums,
-                                        ),
-                                    );
-                                }
+                            PatternKind::Wildcard
+                                if f_ty.needs_drop(&self.sema.structs, &self.sema.enums) =>
+                            {
+                                let temp_name = format!("_wildcard_{}", self.next_val);
+                                let temp_slot = self.new_slot(temp_name.clone(), f_ty.clone());
+                                self.drop_scopes.last_mut().unwrap().push(DropCandidate {
+                                    slot: temp_slot,
+                                    ty: f_ty.clone(),
+                                    name: temp_name,
+                                    is_moved: false,
+                                });
+                                let dst_ptr = self.new_value();
+                                self.emit(Instruction::SlotAddr {
+                                    dest: dst_ptr,
+                                    slot: temp_slot,
+                                });
+                                self.copy_bytes(
+                                    field_ptr,
+                                    dst_ptr,
+                                    f_ty.size_with_context(&self.sema.structs, &self.sema.enums),
+                                );
                             }
                             _ => {}
                         }

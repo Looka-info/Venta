@@ -193,11 +193,9 @@ impl InductionVarOpt {
                                 }
                             }
                         }
-                        MirBinaryOp::Sub => {
-                            if *lhs == phi_dest {
-                                if let Some(&s) = const_map.get(rhs) {
-                                    return Some((-s, b_id));
-                                }
+                        MirBinaryOp::Sub if *lhs == phi_dest => {
+                            if let Some(&s) = const_map.get(rhs) {
+                                return Some((-s, b_id));
                             }
                         }
                         _ => {}

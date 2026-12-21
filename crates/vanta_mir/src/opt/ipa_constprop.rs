@@ -167,12 +167,11 @@ impl IpaConstProp {
         }
 
         // Inject constant assignments for each parameter in the entry block
-        let mut next_val_id = cloned.max_value_id() + 1;
+        let first_val_id = cloned.max_value_id() + 1;
         let mut prefix_insts = Vec::new();
 
-        for ((slot, ty), &const_val) in cloned.params.iter().zip(args.iter()) {
-            let val_id = ValueId(next_val_id);
-            next_val_id += 1;
+        for (i, ((slot, ty), &const_val)) in cloned.params.iter().zip(args.iter()).enumerate() {
+            let val_id = ValueId(first_val_id + i as u32);
             match const_val {
                 ConstValue::Int(v) => {
                     prefix_insts.push(Instruction::ConstInt {
