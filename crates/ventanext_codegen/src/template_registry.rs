@@ -107,6 +107,21 @@ pub fn compute_sha256(data: &[u8]) -> String {
     res
 }
 
+/// SHA-256 for template inventory files, insensitive to checkout line
+/// endings. Template manifests store hashes of the LF form; a Windows
+/// checkout with core.autocrlf rewrites text files to CRLF, which must
+/// not fail integrity verification for identical content. Binary data
+/// (invalid UTF-8) is hashed raw.
+pub fn compute_template_sha256(data: &[u8]) -> String {
+    match std::str::from_utf8(data) {
+        Ok(text) if text.contains('\r') => {
+            let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            compute_sha256(normalized.as_bytes())
+        }
+        _ => compute_sha256(data),
+    }
+}
+
 // ----------------------------------------------------------------------------
 // 2. Data Models
 // ----------------------------------------------------------------------------
@@ -653,7 +668,7 @@ pub fn create_project_from_template(
             }
         }
         let data = fs::read(&src_file)?;
-        let computed_hash = compute_sha256(&data);
+        let computed_hash = compute_template_sha256(&data);
         if computed_hash != entry.sha256.to_lowercase() {
             return Err(TemplateError::ChecksumMismatch {
                 file: entry.path.clone(),
@@ -767,6 +782,17 @@ mod tests {
     }
 
     #[test]
+    fn test_template_sha256_line_ending_insensitive() {
+        let lf = b"pub fn GET() {\n    return 1;\n}\n";
+        let crlf = b"pub fn GET() {\r\n    return 1;\r\n}\r\n";
+        assert_eq!(compute_template_sha256(lf), compute_template_sha256(crlf));
+        assert_eq!(compute_template_sha256(lf), compute_sha256(lf));
+        // Binary data is hashed raw, CR bytes preserved.
+        let bin = [0xff, b'\r', b'\n', 0x00];
+        assert_eq!(compute_template_sha256(&bin), compute_sha256(&bin));
+    }
+
+    #[test]
     fn test_validate_safe_relative_path() {
         assert!(validate_safe_relative_path("app/page.va").is_ok());
         assert!(validate_safe_relative_path("ventanext.config.json").is_ok());
@@ -838,7 +864,7 @@ mod tests {
                     id
                 );
                 let content = fs::read(&file_path).unwrap();
-                let computed_hash = compute_sha256(&content);
+                let computed_hash = compute_template_sha256(&content);
                 assert_eq!(
                     computed_hash, file_entry.sha256,
                     "SHA-256 checksum mismatch for {} in {}",

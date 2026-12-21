@@ -233,7 +233,7 @@ fn handle_verify_template(args: &[String]) {
                     process::exit(1);
                 }
                 let data = fs::read(&file_path).unwrap();
-                let hash = ventanext_codegen::compute_sha256(&data);
+                let hash = ventanext_codegen::compute_template_sha256(&data);
                 if hash != entry.sha256 {
                     eprintln!("[FAIL] Hash mismatch for {:?}", entry.path);
                     process::exit(1);

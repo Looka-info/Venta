@@ -1009,6 +1009,11 @@ pub fn handle_client_connection(
     bridge: &LiveReloadBridge,
     config: &DevServerConfig,
 ) {
+    // Accepted sockets inherit the listener's nonblocking mode on
+    // Windows (unlike Unix). Without this reset, the first read can
+    // return WouldBlock and the connection is dropped before the
+    // websocket handshake is answered.
+    let _ = stream.set_nonblocking(false);
     let clone = match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
@@ -1302,6 +1307,22 @@ mod tests {
 
     fn to_hex(data: &[u8]) -> String {
         data.iter().map(|b| format!("{:02x}", b)).collect()
+    }
+
+    fn read_websocket_frame(
+        reader: &mut BufReader<TcpStream>,
+        pending: &mut Vec<u8>,
+    ) -> WebSocketFrame {
+        let mut buf = [0u8; 512];
+        loop {
+            if let Ok(Some((frame, consumed))) = decode_websocket_frame(pending) {
+                pending.drain(..consumed);
+                return frame;
+            }
+            let n = reader.read(&mut buf).expect("read websocket frame");
+            assert!(n > 0, "connection closed before websocket frame");
+            pending.extend_from_slice(&buf[..n]);
+        }
     }
 
     #[test]
@@ -1651,12 +1672,10 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         assert!(bridge.client_count() >= 1);
 
-        // Read the initial 'connected' frame sent on upgrade
-        let mut initial_buf = [0u8; 512];
-        let n = reader.read(&mut initial_buf).unwrap();
-        let (conn_frame, _) = decode_websocket_frame(&initial_buf[..n])
-            .unwrap()
-            .expect("initial connected frame");
+        // Read the initial 'connected' frame sent on upgrade. TCP may
+        // deliver it in pieces, so accumulate until a frame decodes.
+        let mut pending = Vec::new();
+        let conn_frame = read_websocket_frame(&mut reader, &mut pending);
         let conn_json: serde_json::Value = serde_json::from_slice(&conn_frame.payload).unwrap();
         assert_eq!(conn_json["type"], "connected");
 
@@ -1664,11 +1683,7 @@ mod tests {
         let evt = ReloadEvent::reload("components/header.va", 42);
         bridge.broadcast(&evt);
 
-        let mut reload_buf = [0u8; 512];
-        let n_reload = reader.read(&mut reload_buf).unwrap();
-        let (reload_frame, _) = decode_websocket_frame(&reload_buf[..n_reload])
-            .unwrap()
-            .expect("broadcast reload frame");
+        let reload_frame = read_websocket_frame(&mut reader, &mut pending);
         let reload_json: serde_json::Value = serde_json::from_slice(&reload_frame.payload).unwrap();
         assert_eq!(reload_json["type"], "reload");
         assert_eq!(reload_json["file"], "components/header.va");
@@ -1680,11 +1695,7 @@ mod tests {
         let ping_frame = encode_websocket_frame(true, WebSocketOpcode::Ping, mask, ping_payload);
         write_stream.write_all(&ping_frame).unwrap();
 
-        let mut pong_buf = [0u8; 256];
-        let n_pong = reader.read(&mut pong_buf).unwrap();
-        let (pong_frame, _) = decode_websocket_frame(&pong_buf[..n_pong])
-            .unwrap()
-            .expect("pong frame response");
+        let pong_frame = read_websocket_frame(&mut reader, &mut pending);
         assert_eq!(pong_frame.opcode, WebSocketOpcode::Pong);
         assert_eq!(pong_frame.payload, ping_payload);
 
