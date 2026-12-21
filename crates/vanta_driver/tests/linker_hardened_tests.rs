@@ -375,3 +375,49 @@ fn test_hardened_zero_subprocess_invocation_audit() {
     let e_type = u16::from_le_bytes([bytes[16], bytes[17]]);
     assert_eq!(e_type, 2, "Binary must be ET_EXEC (static executable)");
 }
+
+#[test]
+fn test_system_linker_prefers_shared_library_over_static_archive() {
+    // Regression: dev packages (libcurl4-openssl-dev, libsqlite3-dev)
+    // ship both lib<name>.a and lib<name>.so in the same directory.
+    // Resolving the archive first static-links it without transitive
+    // deps and fails in CI with undefined references, while machines
+    // without dev packages resolve the versioned .so and pass.
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("libfoo.a"), b"!<arch>\n").unwrap();
+    fs::write(dir.path().join("libfoo.so"), b"\x7fELF").unwrap();
+    let target_spec = TargetTriple::X86_64UnknownLinuxGnu.spec();
+
+    let mut sys_opts = CompilerOptions::new(dir.path().join("main.va"), dir.path().join("main"));
+    sys_opts.target = TargetTriple::X86_64UnknownLinuxGnu;
+    sys_opts.linker = LinkerKind::System;
+    sys_opts.libs = vec!["foo".to_string()];
+    sys_opts.lib_search_paths = vec![dir.path().to_path_buf()];
+    let plan = CompilerSession::resolve_link_plan(&sys_opts, &target_spec).unwrap();
+    let resolved = plan.resolved_libraries[0]
+        .resolved_path
+        .as_ref()
+        .expect("foo must resolve");
+    assert!(
+        resolved.ends_with("libfoo.so"),
+        "system linker must prefer shared library, got {}",
+        resolved.display()
+    );
+
+    // Internal linker cannot consume shared libraries; archive wins.
+    let mut int_opts = CompilerOptions::new(dir.path().join("main.va"), dir.path().join("main"));
+    int_opts.target = TargetTriple::X86_64UnknownLinuxGnu;
+    int_opts.linker = LinkerKind::Internal;
+    int_opts.libs = vec!["foo".to_string()];
+    int_opts.lib_search_paths = vec![dir.path().to_path_buf()];
+    let plan = CompilerSession::resolve_link_plan(&int_opts, &target_spec).unwrap();
+    let resolved = plan.resolved_libraries[0]
+        .resolved_path
+        .as_ref()
+        .expect("foo must resolve");
+    assert!(
+        resolved.ends_with("libfoo.a"),
+        "internal linker must prefer static archive, got {}",
+        resolved.display()
+    );
+}

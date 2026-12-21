@@ -996,6 +996,25 @@ impl CompilerSession {
                         format!("lib{}.a", lib_name),
                         format!("{}.dll", lib_name),
                     ],
+                    // System linker: prefer the shared library, matching
+                    // `gcc -l<name>` resolution. Dev packages ship both
+                    // lib<name>.a and lib<name>.so; picking the archive
+                    // first static-links it without its transitive
+                    // dependencies (e.g. libcurl.a needs OpenSSL), which
+                    // fails with undefined references. Internal linker:
+                    // prefer the archive, it cannot consume shared libs.
+                    _ if options.linker == LinkerKind::System => vec![
+                        format!("lib{}.so", lib_name),
+                        format!("lib{}.so.0", lib_name),
+                        format!("lib{}.so.1", lib_name),
+                        format!("lib{}.so.2", lib_name),
+                        format!("lib{}.so.3", lib_name),
+                        format!("lib{}.so.4", lib_name),
+                        format!("lib{}.so.5", lib_name),
+                        format!("lib{}.so.6", lib_name),
+                        format!("lib{}.dylib", lib_name),
+                        format!("lib{}.a", lib_name),
+                    ],
                     _ => vec![
                         format!("lib{}.a", lib_name),
                         format!("lib{}.so", lib_name),
@@ -1243,6 +1262,12 @@ impl CompilerSession {
                         args.push(format!("-l{}", lib.name));
                     }
                 }
+                // Common transitive deps of static archives (sqlite3,
+                // curl) when only a .a is available. Harmless with
+                // shared libraries; glibc merges these on modern distros.
+                args.push("-lm".to_string());
+                args.push("-ldl".to_string());
+                args.push("-lpthread".to_string());
                 args.push("-o".to_string());
                 args.push(options.output_file.to_string_lossy().to_string());
 
