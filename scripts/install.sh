@@ -48,6 +48,16 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Validate inputs that reach URLs, paths, and recursive deletes.
+if ! printf '%s' "${VERSION}" | grep -Eq '^v[0-9][0-9A-Za-z.-]*$'; then
+    echo "Error: invalid --version '${VERSION}'"
+    exit 2
+fi
+if [ -z "${PREFIX}" ] || [ "${PREFIX}" = "/" ]; then
+    echo "Error: refusing unsafe --prefix '${PREFIX}'"
+    exit 2
+fi
+
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -92,8 +102,6 @@ if [ -z "${SRC_BIN}" ]; then
         TARGET="x86_64-unknown-linux-gnu"
     elif [ "${OS}" = "Darwin" ] && { [ "${ARCH}" = "arm64" ] || [ "${ARCH}" = "aarch64" ]; }; then
         TARGET="aarch64-apple-darwin"
-    elif [ "${OS}" = "Linux" ] && { [ "${ARCH}" = "aarch64" ] || [ "${ARCH}" = "arm64" ]; }; then
-        TARGET="aarch64-unknown-linux-gnu"
     elif [[ "${OS}" == MINGW* ]] || [[ "${OS}" == MSYS* ]] || [[ "${OS}" == CYGWIN* ]]; then
         echo "For native Windows installation, please run in PowerShell:"
         echo "    irm https://raw.githubusercontent.com/Looka-info/Venta/main/scripts/install.ps1 | iex"
@@ -115,12 +123,41 @@ if [ -z "${SRC_BIN}" ]; then
     TARBALL="vanta-${VERSION}-${TARGET}.tar.gz"
     RELEASE_URL="https://github.com/Looka-info/Venta/releases/download/${VERSION}/${TARBALL}"
 
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "${RELEASE_URL}" -o "${CLEANUP_TMP}/${TARBALL}"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q "${RELEASE_URL}" -O "${CLEANUP_TMP}/${TARBALL}"
+    download() {
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL "$1" -o "$2"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -q "$1" -O "$2"
+        else
+            echo "Error: curl or wget is required to download the Vanta release package."
+            exit 1
+        fi
+    }
+    download "${RELEASE_URL}" "${CLEANUP_TMP}/${TARBALL}"
+    download "${RELEASE_URL}.sha256" "${CLEANUP_TMP}/${TARBALL}.sha256"
+
+    echo "--> Verifying SHA-256 checksum..."
+    EXPECTED_SHA="$(awk '{print $1}' "${CLEANUP_TMP}/${TARBALL}.sha256")"
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_SHA="$(sha256sum "${CLEANUP_TMP}/${TARBALL}" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        ACTUAL_SHA="$(shasum -a 256 "${CLEANUP_TMP}/${TARBALL}" | awk '{print $1}')"
     else
-        echo "Error: curl or wget is required to download the Vanta release package."
+        echo "Error: sha256sum or shasum is required to verify the download."
+        exit 1
+    fi
+    if [ -z "${EXPECTED_SHA}" ] || [ "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]; then
+        echo "Error: checksum mismatch for ${TARBALL}; refusing to install."
+        exit 1
+    fi
+
+    # Reject absolute/traversal/link entries before extraction.
+    if tar -tzf "${CLEANUP_TMP}/${TARBALL}" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+        echo "Error: release archive contains unsafe paths; refusing to extract."
+        exit 1
+    fi
+    if tar -tvzf "${CLEANUP_TMP}/${TARBALL}" | grep -Eq '^[lh]'; then
+        echo "Error: release archive contains link entries; refusing to extract."
         exit 1
     fi
 
@@ -205,22 +242,22 @@ elif [ -n "${SCRIPT_DIR}" ] && [ -d "${SCRIPT_DIR}/../library/std" ]; then
 fi
 
 if [ -n "${STD_SRC_DIR}" ]; then
-    for f in $(cd "${STD_SRC_DIR}" && find . -type f -name "*.va"); do
+    while IFS= read -r -d '' f; do
         rel_f="${f#./}"
         mkdir -p "${STD_DEST}/$(dirname "${rel_f}")"
         install_file "${STD_SRC_DIR}/${rel_f}" "${STD_DEST}/${rel_f}" 0644
-    done
+    done < <(cd "${STD_SRC_DIR}" && find . -type f -name "*.va" -print0)
 fi
 
 if [ -n "${SRC_TEMPLATES}" ] && [ -d "${SRC_TEMPLATES}" ]; then
     echo "--> Installing VentaNext official website templates..."
     TEMPLATES_DEST="${PREFIX}/share/ventanext/templates"
     mkdir -p "${TEMPLATES_DEST}"
-    for f in $(cd "${SRC_TEMPLATES}" && find . -type f); do
+    while IFS= read -r -d '' f; do
         rel_f="${f#./}"
         mkdir -p "${TEMPLATES_DEST}/$(dirname "${rel_f}")"
         install_file "${SRC_TEMPLATES}/${rel_f}" "${TEMPLATES_DEST}/${rel_f}" 0644
-    done
+    done < <(cd "${SRC_TEMPLATES}" && find . -type f -print0)
 fi
 
 echo "${MANIFEST}" >> "${MANIFEST}"

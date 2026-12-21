@@ -7,13 +7,150 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+// Hard limits so a single client cannot exhaust memory or threads (DoS hardening).
+pub const MAX_REQUEST_LINE_BYTES: usize = 8192;
+pub const MAX_HEADER_LINE_BYTES: usize = 8192;
+pub const MAX_HEADERS: usize = 100;
+pub const MAX_HEADER_TOTAL_BYTES: usize = 64 * 1024;
+pub const MAX_WEBSOCKET_FRAME_BYTES: usize = 1024 * 1024;
+pub const MAX_LIVE_RELOAD_CLIENTS: usize = 64;
+pub const MAX_CONCURRENT_CONNECTIONS: usize = 128;
+
+/// Escape text for safe interpolation into HTML (prevents reflected/stored XSS
+/// via page source, request paths, and build-error messages).
+pub fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Percent-decode a request path. Returns None on malformed escapes,
+/// non-UTF-8 output, NUL bytes, or backslashes.
+pub fn percent_decode_path(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hex = |b: u8| -> Option<u8> {
+                match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                }
+            };
+            out.push((hex(bytes[i + 1])? << 4) | hex(bytes[i + 2])?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    if out.contains(&0) || out.contains(&b'\\') {
+        return None;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Resolve a request path to a page.va file strictly inside `app_dir`.
+/// Rejects traversal (`..`, encoded or not), absolute paths, and symlinks
+/// that escape the app directory.
+pub fn resolve_page_file(app_dir: &Path, raw_path: &str) -> Option<PathBuf> {
+    let decoded = percent_decode_path(raw_path)?;
+    let mut candidate = app_dir.to_path_buf();
+    for component in Path::new(decoded.trim_start_matches('/')).components() {
+        match component {
+            Component::Normal(part) => candidate.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    candidate.push("page.va");
+    let canonical_app = app_dir.canonicalize().ok()?;
+    let canonical_page = candidate.canonicalize().ok()?;
+    if canonical_page.starts_with(&canonical_app) {
+        Some(canonical_page)
+    } else {
+        None
+    }
+}
+
+fn authority_host(authority: &str) -> String {
+    let authority = authority.trim();
+    if let Some(rest) = authority.strip_prefix('[') {
+        // IPv6 literal: [::1]:3000
+        return rest.split(']').next().unwrap_or("").to_lowercase();
+    }
+    authority
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(authority)
+        .to_lowercase()
+}
+
+fn host_is_allowed(host: &str, config_host: &str) -> bool {
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host.eq_ignore_ascii_case(config_host)
+}
+
+/// Reject DNS-rebinding and cross-origin requests: the Host header (when
+/// present) and the Origin header (when present) must name this dev server,
+/// not an attacker-controlled site pointing at 127.0.0.1.
+pub fn request_origin_allowed(headers: &HashMap<String, String>, config_host: &str) -> bool {
+    if let Some(host) = headers.get("host") {
+        if !host_is_allowed(&authority_host(host), config_host) {
+            return false;
+        }
+    }
+    if let Some(origin) = headers.get("origin") {
+        let authority = origin
+            .split_once("://")
+            .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
+            .unwrap_or("");
+        if authority.is_empty() || !host_is_allowed(&authority_host(authority), config_host) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Read one line with a hard byte cap. Returns None on EOF, error, or a
+/// line longer than `limit` bytes.
+fn read_line_limited(reader: &mut BufReader<TcpStream>, limit: usize) -> Option<String> {
+    let mut line = String::new();
+    let read = reader
+        .by_ref()
+        .take((limit + 1) as u64)
+        .read_line(&mut line)
+        .ok()?;
+    if read == 0 || line.len() > limit {
+        return None;
+    }
+    Some(line)
+}
 
 // ----------------------------------------------------------------------------
 // 1. Pure Rust FIPS 180-1 SHA-1 Engine & RFC 4648 Base64 Encoder
@@ -276,6 +413,12 @@ pub fn decode_websocket_frame(
         _ => unreachable!(),
     };
 
+    if payload_len > MAX_WEBSOCKET_FRAME_BYTES {
+        return Err(WebSocketError::ProtocolViolation(
+            "WebSocket frame exceeds maximum size".to_string(),
+        ));
+    }
+
     if matches!(
         opcode,
         WebSocketOpcode::Close | WebSocketOpcode::Ping | WebSocketOpcode::Pong
@@ -302,18 +445,26 @@ pub fn decode_websocket_frame(
         None
     };
 
-    if data.len() < offset + payload_len {
+    let end = match offset.checked_add(payload_len) {
+        Some(end) => end,
+        None => {
+            return Err(WebSocketError::ProtocolViolation(
+                "WebSocket frame length overflow".to_string(),
+            ))
+        }
+    };
+    if data.len() < end {
         return Ok(None);
     }
 
-    let mut payload = data[offset..offset + payload_len].to_vec();
+    let mut payload = data[offset..end].to_vec();
     if let Some(mask_key) = mask {
         for (i, b) in payload.iter_mut().enumerate() {
             *b ^= mask_key[i % 4];
         }
     }
 
-    let consumed = offset + payload_len;
+    let consumed = end;
     Ok(Some((
         WebSocketFrame {
             fin,
@@ -453,6 +604,9 @@ impl LiveReloadBridge {
     }
 
     pub fn add_websocket_client(&self, mut stream: TcpStream) {
+        if self.client_count() >= MAX_LIVE_RELOAD_CLIENTS {
+            return;
+        }
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
@@ -484,6 +638,9 @@ impl LiveReloadBridge {
                     Ok(0) => break, // EOF, client disconnected
                     Ok(n) => {
                         pending.extend_from_slice(&buf[..n]);
+                        if pending.len() > MAX_WEBSOCKET_FRAME_BYTES + 14 {
+                            return; // Oversized/incomplete frame flood
+                        }
                         while !pending.is_empty() {
                             match decode_websocket_frame(&pending) {
                                 Ok(Some((frame, consumed))) => {
@@ -518,6 +675,9 @@ impl LiveReloadBridge {
     }
 
     pub fn add_sse_client(&self, mut stream: TcpStream) {
+        if self.client_count() >= MAX_LIVE_RELOAD_CLIENTS {
+            return;
+        }
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
@@ -600,13 +760,32 @@ const IGNORED_DIRS: &[&str] = &[
 ];
 
 pub fn scan_directory_mtimes(dir: &Path, mtimes: &mut HashMap<PathBuf, SystemTime>) {
+    scan_directory_mtimes_depth(dir, mtimes, 0);
+}
+
+fn scan_directory_mtimes_depth(
+    dir: &Path,
+    mtimes: &mut HashMap<PathBuf, SystemTime>,
+    depth: usize,
+) {
+    if depth > 32 {
+        return;
+    }
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.is_dir() {
+            // Never follow symlinks: a symlinked dir can cycle forever or
+            // pull files outside the watched root into reload events.
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
                 let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if !name.starts_with('.') && !IGNORED_DIRS.contains(&name) {
-                    scan_directory_mtimes(&p, mtimes);
+                    scan_directory_mtimes_depth(&p, mtimes, depth + 1);
                 }
             } else if let Ok(meta) = entry.metadata() {
                 if let Ok(mtime) = meta.modified() {
@@ -762,6 +941,11 @@ pub const LIVE_RELOAD_CLIENT_SCRIPT: &str = r#"
     }
   }
 
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
   function showErrorOverlay(msg, file) {
     var existing = document.getElementById('ventanext-error-overlay');
     if (!existing) {
@@ -771,8 +955,8 @@ pub const LIVE_RELOAD_CLIENT_SCRIPT: &str = r#"
       document.body.appendChild(existing);
     }
     existing.innerHTML = '<div style="max-width:800px;margin:0 auto;"><div style="color:#ef4444;font-size:1.4rem;font-weight:bold;margin-bottom:12px;">⚠️ VentaNext Compilation Error</div>' +
-      (file ? '<div style="color:#ffd700;font-size:0.95rem;margin-bottom:16px;">File: ' + file + '</div>' : '') +
-      '<pre style="background:#05060a;padding:20px;border-radius:8px;border:1px solid #333;color:#fca5a5;font-size:0.95rem;line-height:1.5;white-space:pre-wrap;">' + msg + '</pre>' +
+      (file ? '<div style="color:#ffd700;font-size:0.95rem;margin-bottom:16px;">File: ' + escapeHtml(file) + '</div>' : '') +
+      '<pre style="background:#05060a;padding:20px;border-radius:8px;border:1px solid #333;color:#fca5a5;font-size:0.95rem;line-height:1.5;white-space:pre-wrap;">' + escapeHtml(msg) + '</pre>' +
       '<div style="color:#888;font-size:0.85rem;margin-top:20px;">Saving the file with corrections will automatically resolve this error and refresh the preview.</div></div>';
   }
 
@@ -831,10 +1015,9 @@ pub fn handle_client_connection(
     };
     let _ = clone.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(clone);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() || request_line.is_empty() {
+    let Some(request_line) = read_line_limited(&mut reader, MAX_REQUEST_LINE_BYTES) else {
         return;
-    }
+    };
 
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
@@ -845,17 +1028,31 @@ pub fn handle_client_connection(
     let path = raw_path.split('?').next().unwrap_or("/");
 
     let mut headers = HashMap::new();
+    let mut header_total = 0usize;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).is_err() || line == "\r\n" || line == "\n" || line.is_empty()
-        {
+        let Some(line) = read_line_limited(&mut reader, MAX_HEADER_LINE_BYTES) else {
+            return;
+        };
+        if line == "\r\n" || line == "\n" {
             break;
+        }
+        header_total += line.len();
+        if headers.len() >= MAX_HEADERS || header_total > MAX_HEADER_TOTAL_BYTES {
+            return;
         }
         if let Some(idx) = line.find(':') {
             let k = line[..idx].trim().to_lowercase();
             let v = line[idx + 1..].trim().to_string();
             headers.insert(k, v);
         }
+    }
+
+    if !request_origin_allowed(&headers, &config.host) {
+        let resp = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        return;
     }
 
     // A. WebSocket Upgrade on /_ventanext/reload
@@ -887,8 +1084,7 @@ pub fn handle_client_connection(
         let sse_header = "HTTP/1.1 200 OK\r\n\
             Content-Type: text/event-stream\r\n\
             Cache-Control: no-cache\r\n\
-            Connection: keep-alive\r\n\
-            Access-Control-Allow-Origin: *\r\n\r\n";
+            Connection: keep-alive\r\n\r\n";
         let _ = stream.write_all(sse_header.as_bytes());
         let _ = stream.flush();
         let _ = stream.set_read_timeout(None);
@@ -938,17 +1134,13 @@ pub fn handle_client_connection(
         config.project_dir.clone()
     };
 
-    let page_file = if path == "/" {
-        app_dir.join("page.va")
-    } else {
-        app_dir.join(path.trim_start_matches('/')).join("page.va")
-    };
-
-    if page_file.exists() {
+    if let Some(page_file) = resolve_page_file(&app_dir, path) {
         let raw_src = fs::read_to_string(&page_file).unwrap_or_default();
         let html_content = format!(
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>VentaNext Dev Viewport</title></head><body><h1>VentaNext Running on http://{}:{}</h1><pre>{}</pre></body></html>",
-            config.host, config.port, raw_src
+            escape_html(&config.host),
+            config.port,
+            escape_html(&raw_src)
         );
         let injected = inject_live_reload_script(&html_content);
         let resp = format!(
@@ -964,8 +1156,8 @@ pub fn handle_client_connection(
 
     // F. Fallback 404
     let not_found = format!(
-        "<!DOCTYPE html><html><body><h2>404 — Not Found in Dev Server</h2><p>Route {} not found in {:?}</p></body></html>",
-        path, app_dir
+        "<!DOCTYPE html><html><body><h2>404 — Not Found in Dev Server</h2><p>Route {} not found</p></body></html>",
+        escape_html(path)
     );
     let injected = inject_live_reload_script(&not_found);
     let resp = format!(
@@ -1023,7 +1215,13 @@ pub fn run_development_server(config: DevServerConfig, serve_once: bool) -> std:
         return Ok(());
     }
 
+    let active_connections = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
+        if active_connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONCURRENT_CONNECTIONS {
+            active_connections.fetch_sub(1, Ordering::SeqCst);
+            continue; // Drop connection instead of spawning unbounded threads
+        }
+        let counter = active_connections.clone();
         let b_clone = bridge.clone();
         let c_clone = DevServerConfig {
             host: config.host.clone(),
@@ -1033,6 +1231,7 @@ pub fn run_development_server(config: DevServerConfig, serve_once: bool) -> std:
         };
         thread::spawn(move || {
             handle_client_connection(stream, &b_clone, &c_clone);
+            counter.fetch_sub(1, Ordering::SeqCst);
         });
     }
 
@@ -1056,11 +1255,19 @@ pub fn start_dev_server_background(
     let b_clone = bridge.clone();
     let stop_clone = stop_signal.clone();
 
+    let active_connections = Arc::new(AtomicUsize::new(0));
     let handle = thread::spawn(move || {
         let _ = listener.set_nonblocking(true);
         while !stop_clone.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
+                    if active_connections.fetch_add(1, Ordering::SeqCst)
+                        >= MAX_CONCURRENT_CONNECTIONS
+                    {
+                        active_connections.fetch_sub(1, Ordering::SeqCst);
+                        continue;
+                    }
+                    let counter = active_connections.clone();
                     let b = b_clone.clone();
                     let c = DevServerConfig {
                         host: config.host.clone(),
@@ -1070,6 +1277,7 @@ pub fn start_dev_server_background(
                     };
                     thread::spawn(move || {
                         handle_client_connection(stream, &b, &c);
+                        counter.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1483,5 +1691,64 @@ mod tests {
         stop_signal.store(true, Ordering::Relaxed);
         let _ = write_stream.shutdown(std::net::Shutdown::Both);
         let _ = handle.join();
+    }
+    #[test]
+    fn test_escape_html_neutralizes_markup() {
+        assert_eq!(
+            escape_html("<script>alert(\"x\")</script> & 'y'"),
+            "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;"
+        );
+    }
+
+    #[test]
+    fn test_resolve_page_file_rejects_traversal() {
+        let base = std::env::temp_dir().join(format!("venta-devsrv-test-{}", std::process::id()));
+        let app = base.join("app");
+        let secret = base.join("secret");
+        fs::create_dir_all(app.join("about")).unwrap();
+        fs::create_dir_all(&secret).unwrap();
+        fs::write(app.join("page.va"), "home").unwrap();
+        fs::write(app.join("about").join("page.va"), "about").unwrap();
+        fs::write(secret.join("page.va"), "secret").unwrap();
+
+        assert!(resolve_page_file(&app, "/").is_some());
+        assert!(resolve_page_file(&app, "/about").is_some());
+        assert!(resolve_page_file(&app, "/../secret").is_none());
+        assert!(resolve_page_file(&app, "/%2e%2e/secret").is_none());
+        assert!(resolve_page_file(&app, "/%2E%2E%2Fsecret").is_none());
+        assert!(resolve_page_file(&app, "/about/../../secret").is_none());
+        assert!(resolve_page_file(&app, "/..\\secret").is_none());
+        assert!(resolve_page_file(&app, "/%zz").is_none());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_request_origin_allowed_blocks_rebinding_and_cross_origin() {
+        let mut headers = HashMap::new();
+        headers.insert("host".to_string(), "127.0.0.1:3000".to_string());
+        assert!(request_origin_allowed(&headers, "127.0.0.1"));
+
+        headers.insert("host".to_string(), "evil.example:3000".to_string());
+        assert!(!request_origin_allowed(&headers, "127.0.0.1"));
+
+        let mut headers = HashMap::new();
+        headers.insert("host".to_string(), "localhost:3000".to_string());
+        headers.insert("origin".to_string(), "http://evil.example".to_string());
+        assert!(!request_origin_allowed(&headers, "127.0.0.1"));
+
+        headers.insert("origin".to_string(), "http://localhost:3000".to_string());
+        assert!(request_origin_allowed(&headers, "127.0.0.1"));
+    }
+
+    #[test]
+    fn test_websocket_oversized_frame_rejected() {
+        // Text frame, 64-bit length announcing MAX+1 payload bytes.
+        let mut raw = vec![0x81u8, 127u8];
+        raw.extend_from_slice(&((MAX_WEBSOCKET_FRAME_BYTES as u64) + 1).to_be_bytes());
+        assert!(decode_websocket_frame(&raw).is_err());
+        // Length near u64::MAX must not overflow the offset arithmetic.
+        let mut raw = vec![0x81u8, 127u8];
+        raw.extend_from_slice(&u64::MAX.to_be_bytes());
+        assert!(decode_websocket_frame(&raw).is_err());
     }
 }

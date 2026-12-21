@@ -50,6 +50,18 @@ pub enum EmitTarget {
     Exe,
 }
 
+/// A relative path starting with '-' would be parsed as a linker option
+/// (e.g. an input file named -fplugin=evil.o). Prefix it with ./ so it is
+/// always treated as a file.
+fn linker_path_arg(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if text.starts_with('-') {
+        format!("./{}", text)
+    } else {
+        text.to_string()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CompilerOptions {
     pub input_file: PathBuf,
@@ -281,7 +293,30 @@ impl CompilerSession {
     }
 
     /// Full compilation pipeline from source to requested emit target.
+    ///
+    /// Runs on a dedicated thread with a large stack: recursive passes
+    /// (parser, sema, MIR lowering, AST drop) over deeply nested or
+    /// long-chain source otherwise overflow the default 2-8 MiB stack
+    /// and abort the process instead of reporting a diagnostic.
     pub fn compile(&mut self, options: &CompilerOptions) -> Result<Option<Vec<u8>>, String> {
+        const COMPILE_STACK_BYTES: usize = 256 * 1024 * 1024;
+        let result = std::thread::scope(|scope| {
+            match std::thread::Builder::new()
+                .name("venta-compile".to_string())
+                .stack_size(COMPILE_STACK_BYTES)
+                .spawn_scoped(scope, || self.compile_inner(options))
+            {
+                Ok(handle) => handle.join(),
+                Err(e) => Ok(Err(format!("Failed to spawn compilation thread: {}", e))),
+            }
+        });
+        match result {
+            Ok(result) => result,
+            Err(_) => Err("Compilation thread panicked".to_string()),
+        }
+    }
+
+    fn compile_inner(&mut self, options: &CompilerOptions) -> Result<Option<Vec<u8>>, String> {
         if options.emit_target == EmitTarget::Tokens {
             let src = fs::read_to_string(&options.input_file).map_err(|e| {
                 format!("Failed to read input file {:?}: {}", options.input_file, e)
@@ -941,6 +976,18 @@ impl CompilerSession {
         }
 
         for lib_name in &options.libs {
+            // Library names reach the linker as -l<name> / <name>.lib;
+            // reject anything that could become a linker option or path.
+            if lib_name.is_empty()
+                || lib_name.starts_with('-')
+                || lib_name.starts_with('/')
+                || !lib_name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
+                || lib_name.contains("..")
+            {
+                return Err(format!("Invalid library name: '{}'", lib_name));
+            }
             let mut resolved = None;
             for search_dir in &all_search_paths {
                 let candidates = match target_spec.os {
@@ -1178,20 +1225,20 @@ impl CompilerSession {
                 };
 
                 let mut args = plan.linker_flags.clone();
-                args.push(temp_obj_path.to_string_lossy().to_string());
-                args.push(rt_archive.to_string_lossy().to_string());
+                args.push(linker_path_arg(&temp_obj_path));
+                args.push(linker_path_arg(&rt_archive));
                 for obj in &plan.additional_objects {
-                    args.push(obj.path.to_string_lossy().to_string());
+                    args.push(linker_path_arg(&obj.path));
                 }
                 for arch in &plan.static_archives {
-                    args.push(arch.path.to_string_lossy().to_string());
+                    args.push(linker_path_arg(&arch.path));
                 }
                 for search_dir in &options.lib_search_paths {
                     args.push(format!("-L{}", search_dir.display()));
                 }
                 for lib in &plan.resolved_libraries {
                     if let Some(ref p) = lib.resolved_path {
-                        args.push(p.to_string_lossy().to_string());
+                        args.push(linker_path_arg(p));
                     } else {
                         args.push(format!("-l{}", lib.name));
                     }
@@ -1234,12 +1281,12 @@ impl CompilerSession {
                 };
 
                 let mut args = plan.linker_flags.clone();
-                args.push(temp_obj_path.to_string_lossy().to_string());
+                args.push(linker_path_arg(&temp_obj_path));
                 for obj in &plan.additional_objects {
-                    args.push(obj.path.to_string_lossy().to_string());
+                    args.push(linker_path_arg(&obj.path));
                 }
                 for arch in &plan.static_archives {
-                    args.push(arch.path.to_string_lossy().to_string());
+                    args.push(linker_path_arg(&arch.path));
                 }
                 for search_dir in &options.lib_search_paths {
                     args.push(format!("/LIBPATH:{}", search_dir.display()));
@@ -1293,19 +1340,19 @@ impl CompilerSession {
                 };
 
                 let mut args = plan.linker_flags.clone();
-                args.push(temp_obj_path.to_string_lossy().to_string());
+                args.push(linker_path_arg(&temp_obj_path));
                 for obj in &plan.additional_objects {
-                    args.push(obj.path.to_string_lossy().to_string());
+                    args.push(linker_path_arg(&obj.path));
                 }
                 for arch in &plan.static_archives {
-                    args.push(arch.path.to_string_lossy().to_string());
+                    args.push(linker_path_arg(&arch.path));
                 }
                 for search_dir in &options.lib_search_paths {
                     args.push(format!("-L{}", search_dir.display()));
                 }
                 for lib in &plan.resolved_libraries {
                     if let Some(ref p) = lib.resolved_path {
-                        args.push(p.to_string_lossy().to_string());
+                        args.push(linker_path_arg(p));
                     } else {
                         args.push(format!("-l{}", lib.name));
                     }
@@ -1467,14 +1514,15 @@ impl CompilerSession {
             }
         }
 
-        // 5. CWD dev path
-        candidate_dirs.push(Path::new("runtime").join(triple));
-        candidate_dirs.push(Path::new("runtime").to_path_buf());
-
-        // 6. Cargo manifest candidate
+        // 5. Cargo manifest candidate (dev builds)
         let manifest_rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
         candidate_dirs.push(manifest_rt.join(triple));
         candidate_dirs.push(manifest_rt);
+
+        // 6. CWD dev path last: an untrusted checkout must not plant a
+        // runtime archive that wins over the installed toolchain.
+        candidate_dirs.push(Path::new("runtime").join(triple));
+        candidate_dirs.push(Path::new("runtime").to_path_buf());
 
         for dir in candidate_dirs {
             for fname in filenames {
@@ -1516,11 +1564,15 @@ impl CompilerSession {
         }
 
         let pid = std::process::id();
-        let temp_c = std::env::temp_dir().join(format!("vanta_rt_{}.c", pid));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp_c = std::env::temp_dir().join(format!("vanta_rt_{}_{}.c", pid, nanos));
         fs::write(&temp_c, RUNTIME_C)
             .map_err(|e| format!("Failed to write runtime source: {}", e))?;
-        let temp_o = std::env::temp_dir().join(format!("vanta_rt_{}.obj", pid));
-        let temp_a = std::env::temp_dir().join(format!("vanta_rt_{}.lib", pid));
+        let temp_o = std::env::temp_dir().join(format!("vanta_rt_{}_{}.obj", pid, nanos));
+        let temp_a = std::env::temp_dir().join(format!("vanta_rt_{}_{}.lib", pid, nanos));
 
         match target_spec.os {
             Os::Windows => {

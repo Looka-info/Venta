@@ -174,6 +174,20 @@ fn span_to_json(span: Span, sm: &SourceMap) -> (Option<String>, String) {
     }
 }
 
+/// Strip terminal control characters so untrusted source text or file
+/// names cannot inject ANSI escape sequences into the user's terminal.
+fn sanitize_terminal(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c == '\t' || (!c.is_control() && c != '\u{7f}') {
+                c
+            } else {
+                '\u{fffd}'
+            }
+        })
+        .collect()
+}
+
 impl Diagnostic {
     pub fn error(message: impl Into<String>) -> Self {
         Self {
@@ -276,28 +290,45 @@ impl Diagnostic {
                 out.push_str(&format!(
                     "{}{}:{}:{}{}: {}{}{}: {}{}\n",
                     bold,
-                    file.path,
+                    sanitize_terminal(&file.path),
                     line,
                     col,
                     reset,
                     color,
                     sev_str,
                     code_str,
-                    self.message,
+                    sanitize_terminal(&self.message),
                     reset
                 ));
 
                 // Print snippet
                 if let Some(line_text) = file.get_line(line) {
                     let line_num_str = format!("{:4} | ", line);
+                    // Show only a bounded window around the span: a single
+                    // minified/generated line can be megabytes long.
+                    const MAX_SNIPPET_CHARS: usize = 200;
+                    let chars: Vec<char> = line_text.chars().collect();
+                    let col_idx = col.saturating_sub(1);
+                    let start = col_idx.saturating_sub(MAX_SNIPPET_CHARS / 2);
+                    let end = (start + MAX_SNIPPET_CHARS).min(chars.len());
+                    let mut snippet: String = chars[start..end].iter().collect();
+                    if start > 0 {
+                        snippet = format!("...{}", snippet);
+                    }
+                    if end < chars.len() {
+                        snippet.push_str("...");
+                    }
+                    let snippet = sanitize_terminal(&snippet);
                     out.push_str(&format!("{}{}{}{}\n", bold, cyan, line_num_str, reset));
                     out.push_str(&format!(
                         "{}{}{}{} {}\n",
-                        bold, cyan, line_num_str, reset, line_text
+                        bold, cyan, line_num_str, reset, snippet
                     ));
 
-                    let indent = " ".repeat(line_num_str.len() + col.saturating_sub(1));
-                    let span_len = (span.end.saturating_sub(span.start) as usize).max(1);
+                    let shown_col = col_idx - start + if start > 0 { 3 } else { 0 };
+                    let indent = " ".repeat(line_num_str.len() + shown_col);
+                    let span_len =
+                        (span.end.saturating_sub(span.start) as usize).clamp(1, MAX_SNIPPET_CHARS);
                     let underline = "^".repeat(span_len);
                     out.push_str(&format!(
                         "{}{}{}{}{}\n",
@@ -336,7 +367,7 @@ impl Diagnostic {
             Some(s) => {
                 let (f, sp) = span_to_json(s, sm);
                 let f_str = match f {
-                    Some(fp) => format!("\"{}\"", fp),
+                    Some(fp) => format!("\"{}\"", escape_json(&fp)),
                     None => "null".to_string(),
                 };
                 (f_str, sp)
@@ -361,7 +392,7 @@ impl Diagnostic {
             }
             let (lbl_file, lbl_span) = span_to_json(label.span, sm);
             let lbl_file_str = match lbl_file {
-                Some(f) => format!("\"{}\"", f),
+                Some(f) => format!("\"{}\"", escape_json(&f)),
                 None => "null".to_string(),
             };
             labels_json.push_str(&format!(
@@ -426,7 +457,11 @@ impl DiagnosticBag {
     }
 
     pub fn emit(&mut self, diag: Diagnostic) {
-        self.diagnostics.push(diag);
+        // Cap total diagnostics so hostile input cannot flood memory or
+        // output (a 20KB file once rendered 532MB of diagnostics).
+        if self.diagnostics.len() < 1000 {
+            self.diagnostics.push(diag);
+        }
     }
 
     pub fn has_errors(&self) -> bool {
@@ -455,9 +490,15 @@ impl DiagnosticBag {
 
     pub fn render_all(&self, sm: &SourceMap, use_color: bool) -> String {
         let mut res = String::new();
-        for diag in &self.diagnostics {
+        for diag in self.diagnostics.iter().take(100) {
             res.push_str(&diag.render(sm, use_color));
             res.push('\n');
+        }
+        if self.diagnostics.len() > 100 {
+            res.push_str(&format!(
+                "... and {} more diagnostics (suppressed)\n",
+                self.diagnostics.len() - 100
+            ));
         }
         res
     }
@@ -521,5 +562,18 @@ mod tests {
         assert!(json.contains("\"expected\":\"i64\""));
         assert!(json.contains("\"actual\":\"&str\""));
         assert!(json.contains("\"replacement_text\":\"print_str\""));
+    }
+
+    #[test]
+    fn test_diagnostic_bag_caps_flood() {
+        let mut bag = DiagnosticBag::new();
+        for _ in 0..5000 {
+            bag.emit(Diagnostic::error("boom"));
+        }
+        assert_eq!(bag.diagnostics().len(), 1000);
+        let sm = SourceMap::new();
+        let rendered = bag.render_all(&sm, false);
+        assert!(rendered.contains("more diagnostics (suppressed)"));
+        assert!(rendered.len() < 100_000);
     }
 }

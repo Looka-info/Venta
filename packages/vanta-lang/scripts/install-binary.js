@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { execSync, execFileSync } = require('child_process');
 const https = require('https');
+const crypto = require('crypto');
 
 const VERSION = 'v1.0-RC2';
 
@@ -92,12 +93,14 @@ function findLocalBinaries() {
   return null;
 }
 
-function copyRecursive(src, dest) {
-  const stats = fs.statSync(src);
+function copyRecursive(src, dest, depth = 0) {
+  if (depth > 32) throw new Error(`copyRecursive: nesting too deep at ${src}`);
+  const stats = fs.lstatSync(src);
+  if (stats.isSymbolicLink()) return; // never copy through symlinks
   if (stats.isDirectory()) {
     ensureDir(dest);
     for (const file of fs.readdirSync(src)) {
-      copyRecursive(path.join(src, file), path.join(dest, file));
+      copyRecursive(path.join(src, file), path.join(dest, file), depth + 1);
     }
   } else {
     ensureDir(path.dirname(dest));
@@ -146,27 +149,63 @@ function extractArchive(archivePath, destDir, isZip) {
       }
     });
   } else {
+    const listing = execFileSync('tar', ['-tzf', archivePath], { encoding: 'utf8' });
+    for (const entry of listing.split('\n')) {
+      if (entry.startsWith('/') || entry.split('/').includes('..')) {
+        throw new Error(`Unsafe path in release archive: ${entry}`);
+      }
+    }
+    const verbose = execFileSync('tar', ['-tvzf', archivePath], { encoding: 'utf8' });
+    if (/^[lh]/m.test(verbose)) {
+      throw new Error('Release archive contains link entries; refusing to extract');
+    }
     execFileSync('tar', ['-xzf', archivePath, '-C', resolvedDest, '--strip-components=1'], { stdio: 'inherit' });
   }
 }
 
-async function downloadFile(url, dest) {
+const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+
+async function downloadFile(url, dest, redirects = 0) {
   return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
+    if (!url.startsWith('https://')) {
+      return reject(new Error(`Refusing non-HTTPS download URL: ${url}`));
+    }
+    const req = https.get(url, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return resolve(downloadFile(res.headers.location, dest));
+        res.resume();
+        if (redirects >= MAX_REDIRECTS) {
+          return reject(new Error('Too many download redirects'));
+        }
+        return resolve(downloadFile(res.headers.location, dest, redirects + 1));
       }
       if (res.statusCode !== 200) {
+        res.resume();
         return reject(new Error(`Download failed with HTTP ${res.statusCode}`));
       }
+      let received = 0;
       const fileStream = fs.createWriteStream(dest);
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        if (received > MAX_DOWNLOAD_BYTES) {
+          req.destroy(new Error('Download exceeds size limit'));
+          fileStream.destroy();
+        }
+      });
       res.pipe(fileStream);
       fileStream.on('finish', () => {
         fileStream.close();
         resolve();
       });
-    }).on('error', reject);
+      fileStream.on('error', reject);
+    });
+    req.setTimeout(60_000, () => req.destroy(new Error('Download timed out')));
+    req.on('error', reject);
   });
+}
+
+function sha256File(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
 async function main() {
@@ -175,8 +214,10 @@ async function main() {
   ensureDir(DIST_DIR);
   ensureDir(BIN_DIR);
 
-  // 1. Check for local repository build
-  const local = findLocalBinaries();
+  // 1. Local repository build is opt-in only: a published package must
+  // never execute binaries planted in the surrounding project tree.
+  const local =
+    process.env.VANTA_USE_LOCAL_BINARIES === '1' ? findLocalBinaries() : null;
   if (local) {
     log(`Found local Vanta binaries in ${local.dir}, copying...`);
     const isWin = process.platform === 'win32';
@@ -213,8 +254,28 @@ async function main() {
   const tempArchive = path.join(DIST_DIR, ARCHIVE_NAME);
   log(`Downloading official release from: ${RELEASE_URL}`);
 
+  const SUPPORTED_TARGETS = [
+    'x86_64-pc-windows-msvc',
+    'x86_64-unknown-linux-gnu',
+    'aarch64-apple-darwin',
+  ];
+  if (!SUPPORTED_TARGETS.includes(target)) {
+    log(`No published Vanta release for target ${target}; build from source.`);
+    return;
+  }
+
   try {
     await downloadFile(RELEASE_URL, tempArchive);
+    const checksumPath = `${tempArchive}.sha256`;
+    await downloadFile(`${RELEASE_URL}.sha256`, checksumPath);
+    const expected = fs.readFileSync(checksumPath, 'utf8').trim().split(/\s+/)[0];
+    const actual = sha256File(tempArchive);
+    fs.unlinkSync(checksumPath);
+    if (!expected || expected.toLowerCase() !== actual) {
+      fs.unlinkSync(tempArchive);
+      throw new Error('Checksum mismatch; refusing to extract release archive');
+    }
+    log('SHA-256 checksum verified.');
     log(`Extracting ${ARCHIVE_NAME}...`);
     extractArchive(tempArchive, DIST_DIR, isZip);
     if (isZip) {

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
-use vanta_build::cache::{ArtifactType, CacheManager, LinkRecord};
+use vanta_build::cache::CacheManager;
 use vanta_build::engine::{IncrementalBuildEngine, IncrementalOptions};
 use vanta_build::fingerprint::{
     CompilerIdentity, ContentFingerprint, Domain, LinkConfiguration, LinkInputKind,
@@ -369,19 +369,9 @@ fn test_13_cached_link_record_verification() {
 
     let cache = CacheManager::new(cache_dir, "x86_64-unknown-linux-gnu").unwrap();
     let link_key = ContentFingerprint::for_bytes(Domain::Link, b"link_key_1");
-    let exe_checksum = ContentFingerprint::for_bytes(Domain::Link, b"FAKE_EXECUTABLE_BINARY_DATA");
-
-    let record = LinkRecord {
-        exe_path: exe_path.to_string_lossy().to_string(),
-        exe_size: 27,
-        exe_checksum,
-        link_key,
-        compiler_id: cache.compiler_identity().fingerprint().to_hex(),
-    };
-    let record_bytes = serde_json::to_vec(&record).unwrap();
-    cache
-        .store_artifact(&link_key, ArtifactType::LinkExecutable, &record_bytes, &[])
-        .unwrap();
+    // Record through the real API so the checksum is keyed with the
+    // per-user cache key; a hand-built unkeyed record must be a miss.
+    cache.record_link(&link_key, &exe_path, &[]).unwrap();
 
     // 1. Valid record and valid file -> reusable
     assert!(cache.get_cached_link(&link_key, &exe_path));

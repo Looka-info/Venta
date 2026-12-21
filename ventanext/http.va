@@ -1022,23 +1022,16 @@ pub fn to_wire_format_ex(resp: &Response, suppress_body: bool) -> String {
 
     if is_no_body_status == false {
         wire.push_str("Content-Type: ");
-        wire.push_str(resp.content_type.as_str());
+        let clean_ct = sanitize_cookie_param(resp.content_type.as_str());
+        wire.push_str(clean_ct.as_str());
         wire.push_str("\r\n");
 
-        let cl_opt = resp.headers.get("content-length");
-        match cl_opt {
-            Option::Some(cl_val) => {
-                wire.push_str("Content-Length: ");
-                wire.push_str(cl_val.as_str());
-                wire.push_str("\r\n");
-            }
-            Option::None => {
-                wire.push_str("Content-Length: ");
-                let len_str = i64_to_string(resp.body.len_bytes());
-                wire.push_str(len_str.as_str());
-                wire.push_str("\r\n");
-            }
-        }
+        // Always compute Content-Length from the body; an app-supplied
+        // value enables response splitting/smuggling.
+        wire.push_str("Content-Length: ");
+        let len_str = i64_to_string(resp.body.len_bytes());
+        wire.push_str(len_str.as_str());
+        wire.push_str("\r\n");
     }
 
     wire.push_str("Server: VentaNext/1.0 (Native)\r\n");

@@ -233,7 +233,9 @@ fn parse_gnu_64_symbol_index(data: &[u8], symbols: &mut HashMap<String, usize>) 
     let num_symbols = u64::from_be_bytes([
         data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
     ]) as usize;
-    let offsets_end = 8 + num_symbols * 8;
+    let Some(offsets_end) = num_symbols.checked_mul(8).and_then(|n| n.checked_add(8)) else {
+        return;
+    };
     if data.len() < offsets_end {
         return;
     }

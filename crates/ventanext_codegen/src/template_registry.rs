@@ -358,6 +358,14 @@ pub fn validate_safe_relative_path(rel_path: &str) -> Result<(), TemplateError> 
     if rel_path.is_empty() {
         return Err(TemplateError::PathTraversalDetected("empty path".into()));
     }
+    // Backslash is a separator on Windows even when this code runs on Unix;
+    // a manifest must not smuggle traversal past one platform to the other.
+    if rel_path.contains('\\') || rel_path.contains('\0') {
+        return Err(TemplateError::PathTraversalDetected(format!(
+            "Backslash/NUL not permitted in path: '{}'",
+            rel_path
+        )));
+    }
     let path = Path::new(rel_path);
     if path.is_absolute() {
         return Err(TemplateError::PathTraversalDetected(format!(
@@ -449,11 +457,9 @@ pub fn find_templates_root(custom_dir: Option<&Path>) -> PathBuf {
             return p;
         }
     }
-    let mut candidates = vec![
-        PathBuf::from("templates"),
-        PathBuf::from("../templates"),
-        PathBuf::from("../../templates"),
-    ];
+    // Executable-relative templates first: a planted ./templates in an
+    // untrusted checkout must not win over the installed toolchain.
+    let mut candidates = Vec::new();
     if let Ok(current_exe) = std::env::current_exe() {
         if let Some(parent) = current_exe.parent() {
             candidates.push(parent.join("templates"));
@@ -463,6 +469,9 @@ pub fn find_templates_root(custom_dir: Option<&Path>) -> PathBuf {
             candidates.push(parent.join("../lib/vanta/templates"));
         }
     }
+    candidates.push(PathBuf::from("templates"));
+    candidates.push(PathBuf::from("../templates"));
+    candidates.push(PathBuf::from("../../templates"));
     // Walk up from current working directory
     if let Ok(cwd) = std::env::current_dir() {
         let mut curr = Some(cwd.as_path());
@@ -513,6 +522,14 @@ pub fn create_project_from_template(
     cache_dir: Option<&Path>,
     current_framework_version: &str,
 ) -> Result<CreateProjectReport, TemplateError> {
+    // template_id becomes a directory name under templates_root/cache_dir.
+    validate_safe_relative_path(template_id)?;
+    if template_id.contains('/') {
+        return Err(TemplateError::PathTraversalDetected(format!(
+            "Template id must be a single directory name: '{}'",
+            template_id
+        )));
+    }
     let clean_name = project_name.trim();
     if clean_name.is_empty()
         || clean_name.contains('/')
@@ -587,11 +604,53 @@ pub fn create_project_from_template(
     };
 
     // 5. Pre-verify all checksums and path traversals before touching destination
+    validate_safe_relative_path(&manifest.entry_point)?;
+    const MAX_TEMPLATE_FILES: usize = 10_000;
+    const MAX_TEMPLATE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+    const MAX_TEMPLATE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+    if manifest.file_inventory.len() > MAX_TEMPLATE_FILES {
+        return Err(TemplateError::PathTraversalDetected(format!(
+            "Template inventory exceeds {} files",
+            MAX_TEMPLATE_FILES
+        )));
+    }
+    let mut seen_paths = std::collections::BTreeSet::new();
+    let mut total_inventory_bytes: u64 = 0;
     for entry in &manifest.file_inventory {
         validate_safe_relative_path(&entry.path)?;
+        if !seen_paths.insert(entry.path.clone()) {
+            return Err(TemplateError::PathTraversalDetected(format!(
+                "Duplicate template inventory path: '{}'",
+                entry.path
+            )));
+        }
         let src_file = actual_src_dir.join(&entry.path);
-        if !src_file.exists() {
-            return Err(TemplateError::MissingFileInArchive(entry.path.clone()));
+        // A symlinked inventory file would copy content from outside the
+        // template directory; checksums only prove the target matches.
+        match fs::symlink_metadata(&src_file) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(TemplateError::PathTraversalDetected(format!(
+                    "Template inventory file is a symlink: '{}'",
+                    entry.path
+                )));
+            }
+            Ok(meta) => {
+                if meta.len() > MAX_TEMPLATE_FILE_BYTES {
+                    return Err(TemplateError::PathTraversalDetected(format!(
+                        "Template file exceeds size limit: '{}'",
+                        entry.path
+                    )));
+                }
+                total_inventory_bytes = total_inventory_bytes.saturating_add(meta.len());
+                if total_inventory_bytes > MAX_TEMPLATE_TOTAL_BYTES {
+                    return Err(TemplateError::PathTraversalDetected(
+                        "Template inventory exceeds total size limit".into(),
+                    ));
+                }
+            }
+            Err(_) => {
+                return Err(TemplateError::MissingFileInArchive(entry.path.clone()));
+            }
         }
         let data = fs::read(&src_file)?;
         let computed_hash = compute_sha256(&data);

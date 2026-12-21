@@ -501,11 +501,11 @@ impl LoopUnrolling {
                         return Some(0);
                     }
 
-                    let diff = limit - init;
+                    let diff = limit.checked_sub(init)?;
                     let iters = if is_lt {
-                        (diff + step - 1) / step
+                        diff.checked_add(step - 1)? / step
                     } else if is_lte {
-                        diff / step + 1
+                        (diff / step).checked_add(1)?
                     } else {
                         return None;
                     };

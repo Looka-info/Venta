@@ -1,8 +1,10 @@
 import std::string::String;
+import component::escape_html;
 
 pub fn render_page(rest: &str) -> String {
     let mut html = String::from_str("<h1>Route: /foo/[...rest]</h1><p>rest = ");
-    html.push_str(rest);
+    let clean = escape_html(rest);
+    html.push_str(clean.as_str());
     html.push_str("</p>");
     html
 }

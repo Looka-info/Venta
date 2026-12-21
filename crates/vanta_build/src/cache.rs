@@ -3,7 +3,7 @@
 //! Stores artifacts under domain-separated subdirectories with cryptographic checksums,
 //! atomic rename writes, schema versioning, corruption detection, and garbage collection.
 
-use crate::fingerprint::{CompilerIdentity, ContentFingerprint, Domain};
+use crate::fingerprint::{CompilerIdentity, ContentFingerprint, Domain, FingerprintBuilder};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -116,6 +116,93 @@ pub struct CacheStats {
 }
 
 /// Content-addressed persistent cache manager.
+/// Per-user cache authentication key. A shipped project cache (.venta/cache)
+/// must not be trusted on unkeyed checksums alone: anyone can recompute a
+/// SHA-256 and swap in a malicious object. Checksums are keyed with a secret
+/// stored only in the user's home directory, so planted entries are misses.
+fn cache_auth_key() -> Option<Vec<u8>> {
+    let key_path = if let Ok(p) = std::env::var("VANTA_CACHE_KEY_FILE") {
+        PathBuf::from(p)
+    } else {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .ok()?;
+        PathBuf::from(home).join(".venta").join("cache.key")
+    };
+    for _ in 0..50 {
+        if let Ok(existing) = fs::read(&key_path) {
+            if existing.len() >= 32 {
+                return Some(existing);
+            }
+            // Another process is mid-creation; wait for the full key.
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
+        }
+        break;
+    }
+    if let Ok(existing) = fs::read(&key_path) {
+        if existing.len() >= 32 {
+            return Some(existing);
+        }
+    }
+    let mut key = vec![0u8; 32];
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut f = File::open("/dev/urandom").ok()?;
+        f.read_exact(&mut key).ok()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+            ^ ((std::process::id() as u128) << 64);
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = (seed >> ((i % 16) * 8)) as u8 ^ (i as u8).wrapping_mul(0x9e);
+        }
+    }
+    if let Some(parent) = key_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    match opts.open(&key_path) {
+        Ok(mut f) => {
+            if f.write_all(&key).is_err() {
+                return None;
+            }
+            Some(key)
+        }
+        Err(_) => {
+            for _ in 0..50 {
+                if let Ok(k) = fs::read(&key_path) {
+                    if k.len() >= 32 {
+                        return Some(k);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            None
+        }
+    }
+}
+
+fn keyed_checksum(domain: Domain, data: &[u8]) -> ContentFingerprint {
+    let mut builder = FingerprintBuilder::new(domain);
+    if let Some(key) = cache_auth_key() {
+        builder.update(&key);
+    }
+    builder.update(data);
+    builder.finish()
+}
+
 pub struct CacheManager {
     root_dir: PathBuf,
     target_triple: String,
@@ -155,6 +242,9 @@ fn is_process_alive(pid: u32) -> bool {
 
 #[cfg(unix)]
 fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return false;
+    }
     extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
@@ -227,6 +317,20 @@ impl CacheManager {
     pub const DEFAULT_CACHE_REL_PATH: &'static str = ".venta/cache/v1";
 
     pub fn new(root_dir: PathBuf, target_triple: &str) -> io::Result<Self> {
+        // The triple becomes a directory name under root_dir; reject
+        // separators/traversal so a crafted triple cannot escape the cache.
+        if target_triple.is_empty()
+            || target_triple.len() > 128
+            || !target_triple
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            || target_triple.contains("..")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Invalid target triple: {:?}", target_triple),
+            ));
+        }
         let compiler_identity = CompilerIdentity::current(target_triple);
         let target_dir = root_dir.join(target_triple);
 
@@ -297,7 +401,18 @@ impl CacheManager {
             return Ok(None);
         }
 
-        // Read and parse metadata
+        // Read and parse metadata (bounded: a planted huge metadata file
+        // must not exhaust memory before validation runs)
+        const MAX_METADATA_BYTES: u64 = 1024 * 1024;
+        const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
+        if fs::metadata(&meta_path)
+            .map(|m| m.len() > MAX_METADATA_BYTES)
+            .unwrap_or(false)
+        {
+            self.recovery_counter.fetch_add(1, Ordering::Relaxed);
+            self.miss_counter.fetch_add(1, Ordering::Relaxed);
+            return Ok(None);
+        }
         let meta_bytes = match fs::read(&meta_path) {
             Ok(b) => b,
             Err(_) => {
@@ -336,6 +451,18 @@ impl CacheManager {
             return Ok(None);
         }
 
+        if metadata.artifact_size > MAX_ARTIFACT_BYTES
+            || fs::metadata(&art_path)
+                .map(|m| m.len() != metadata.artifact_size)
+                .unwrap_or(false)
+        {
+            self.recovery_counter.fetch_add(1, Ordering::Relaxed);
+            self.miss_counter.fetch_add(1, Ordering::Relaxed);
+            let _ = fs::remove_file(&meta_path);
+            let _ = fs::remove_file(&art_path);
+            return Ok(None);
+        }
+
         // Read artifact bytes
         let data = match fs::read(&art_path) {
             Ok(d) => d,
@@ -356,7 +483,7 @@ impl CacheManager {
         }
 
         // Validate cryptographic checksum
-        let actual_checksum = ContentFingerprint::for_bytes(expected_type.domain(), &data);
+        let actual_checksum = keyed_checksum(expected_type.domain(), &data);
         if actual_checksum != metadata.artifact_checksum {
             self.recovery_counter.fetch_add(1, Ordering::Relaxed);
             self.miss_counter.fetch_add(1, Ordering::Relaxed);
@@ -471,7 +598,7 @@ impl CacheManager {
             return Err(e);
         }
 
-        let checksum = ContentFingerprint::for_bytes(artifact_type.domain(), data);
+        let checksum = keyed_checksum(artifact_type.domain(), data);
         let metadata = CacheEntryMetadata {
             artifact_type,
             schema_version: CompilerIdentity::CURRENT_CACHE_SCHEMA_VERSION,
@@ -604,7 +731,7 @@ impl CacheManager {
                         return false;
                     }
                 };
-                let actual_checksum = ContentFingerprint::for_bytes(Domain::Link, &exe_bytes);
+                let actual_checksum = keyed_checksum(Domain::Link, &exe_bytes);
                 if actual_checksum != record.exe_checksum {
                     self.miss_counter.fetch_add(1, Ordering::Relaxed);
                     return false;
@@ -633,7 +760,7 @@ impl CacheManager {
                 e
             )
         })?;
-        let exe_checksum = ContentFingerprint::for_bytes(Domain::Link, &exe_bytes);
+        let exe_checksum = keyed_checksum(Domain::Link, &exe_bytes);
         let link_record = LinkRecord {
             exe_path: exe_path.to_string_lossy().to_string(),
             exe_size: exe_bytes.len() as u64,
@@ -711,7 +838,7 @@ impl CacheManager {
                     continue;
                 }
 
-                let checksum = ContentFingerprint::for_bytes(Domain::Object, &data);
+                let checksum = keyed_checksum(meta.artifact_type.domain(), &data);
                 if checksum != meta.artifact_checksum {
                     report.corrupted_entries += 1;
                     continue;
@@ -729,6 +856,15 @@ impl CacheManager {
         let mut report = CacheCleanReport::default();
 
         let targets_to_clean: Vec<PathBuf> = if let Some(target) = target_filter {
+            // Same containment rule as CacheManager::new: a filter with
+            // separators or traversal must never delete outside root_dir.
+            if target.is_empty()
+                || target.contains('/')
+                || target.contains('\\')
+                || target.contains("..")
+            {
+                return report;
+            }
             vec![self.root_dir.join(target)]
         } else if let Ok(entries) = fs::read_dir(&self.root_dir) {
             entries.flatten().map(|e| e.path()).collect()
@@ -737,13 +873,25 @@ impl CacheManager {
         };
 
         for dir in targets_to_clean {
-            if dir.is_dir() {
+            // Never follow symlinks while deleting: a planted symlink inside
+            // the cache must not redirect deletion outside root_dir.
+            let is_real_dir = fs::symlink_metadata(&dir)
+                .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_real_dir {
                 if let Ok(entries) = fs::read_dir(&dir) {
                     for entry in entries.flatten() {
                         let sub_path = entry.path();
-                        if sub_path.is_dir() {
+                        let sub_is_real_dir = entry
+                            .file_type()
+                            .map(|t| t.is_dir() && !t.is_symlink())
+                            .unwrap_or(false);
+                        if sub_is_real_dir {
                             if let Ok(files) = fs::read_dir(&sub_path) {
                                 for file in files.flatten() {
+                                    if file.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+                                        continue;
+                                    }
                                     let fp = file.path();
                                     if let Ok(meta) = fs::metadata(&fp) {
                                         report.bytes_freed += meta.len();
@@ -981,5 +1129,44 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(read_back, data);
+    }
+    #[test]
+    fn test_cache_rejects_traversal_target_triple() {
+        let dir = tempdir().unwrap();
+        for bad in ["../escape", "a/b", "a\\b", "", ".."] {
+            assert!(
+                CacheManager::new(dir.path().to_path_buf(), bad).is_err(),
+                "triple {:?} must be rejected",
+                bad
+            );
+        }
+        assert!(CacheManager::new(dir.path().to_path_buf(), "x86_64-unknown-linux-gnu").is_ok());
+    }
+
+    #[test]
+    fn test_clean_cache_filter_cannot_escape_root() {
+        let dir = tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(outside.join("objects")).unwrap();
+        let victim = outside.join("objects").join("keep.txt");
+        fs::write(&victim, "keep").unwrap();
+        let root = dir.path().join("cache");
+        let cache = CacheManager::new(root, "x86_64-linux").unwrap();
+        let report = cache.clean_cache(Some("../outside"));
+        assert_eq!(report.files_removed, 0);
+        assert!(victim.exists(), "clean must not delete outside cache root");
+    }
+
+    #[test]
+    fn test_verify_cache_uses_artifact_domain() {
+        let dir = tempdir().unwrap();
+        let cache = CacheManager::new(dir.path().to_path_buf(), "x86_64-linux").unwrap();
+        let key = ContentFingerprint::for_bytes(Domain::ModuleInterface, b"iface");
+        cache
+            .store_artifact(&key, ArtifactType::ModuleInterface, b"iface-bytes", &[])
+            .unwrap();
+        let report = cache.verify_cache();
+        assert_eq!(report.valid_entries, 1);
+        assert_eq!(report.corrupted_entries, 0);
     }
 }

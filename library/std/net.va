@@ -4,6 +4,10 @@ pub fn listen(port: i64) -> i64 {
     vanta_net_listen(port)
 }
 
+pub fn listen_local(port: i64) -> i64 {
+    vanta_net_listen_loopback(port)
+}
+
 pub fn accept(server_fd: i64) -> i64 {
     vanta_net_accept(server_fd)
 }

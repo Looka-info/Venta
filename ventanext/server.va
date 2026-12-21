@@ -29,6 +29,7 @@ import gallery::{
     get_templates_registry_json
 };
 
+import component::escape_html;
 import std::net;
 import std::string::String;
 import std::option::Option;
@@ -77,7 +78,7 @@ pub fn print_server_banner(port: i64) {
     print_str("   TCP Port:     ");
     print_i64(port);
     print_str("\n");
-    print_str("   Listening:    http://127.0.0.1:");
+    print_str("   Listening:    http://0.0.0.0:");
     print_i64(port);
     print_str("/\n");
     print_str("====================================================================\n");
@@ -305,7 +306,7 @@ pub fn dispatch_request_with_manifest(manifest: &RouteManifest, req: &mut Reques
                         let mut s = String::from_str("<h1>Route: /foo/[...rest]</h1><p>rest = ");
                         let rest_opt = req.params.get("rest");
                         match rest_opt {
-                            Option::Some(r) => { s.push_str(r.as_str()); }
+                            Option::Some(r) => { let clean = escape_html(r.as_str()); s.push_str(clean.as_str()); }
                             Option::None => {}
                         }
                         s.push_str("</p>");
@@ -314,7 +315,7 @@ pub fn dispatch_request_with_manifest(manifest: &RouteManifest, req: &mut Reques
                         let mut s = String::from_str("<h1>Route: /[id]/bar</h1><p>id = ");
                         let id_opt = req.params.get("id");
                         match id_opt {
-                            Option::Some(id_val) => { s.push_str(id_val.as_str()); }
+                            Option::Some(id_val) => { let clean = escape_html(id_val.as_str()); s.push_str(clean.as_str()); }
                             Option::None => {}
                         }
                         s.push_str("</p>");

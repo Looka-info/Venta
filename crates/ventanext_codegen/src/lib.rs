@@ -523,6 +523,21 @@ pub fn scan_app_directory(app_dir: &Path) -> Result<DiscoveredApp, RouteConflict
 }
 
 fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), RouteConflictError> {
+    collect_files_recursive_depth(dir, out, 0)
+}
+
+fn collect_files_recursive_depth(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    depth: usize,
+) -> Result<(), RouteConflictError> {
+    if depth > 32 {
+        return Err(RouteConflictError {
+            message: format!("Directory nesting too deep under {:?}", dir),
+            first_source: Some(dir.to_path_buf()),
+            second_source: None,
+        });
+    }
     let entries = fs::read_dir(dir).map_err(|e| RouteConflictError {
         message: format!("Failed to read directory {:?}: {}", dir, e),
         first_source: Some(dir.to_path_buf()),
@@ -541,9 +556,17 @@ fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Rou
     sorted_entries.sort();
 
     for path in sorted_entries {
-        if path.is_dir() {
-            collect_files_recursive(&path, out)?;
-        } else if path.is_file() {
+        // Do not follow symlinks: cycles recurse forever and links can pull
+        // route files from outside the app directory.
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_files_recursive_depth(&path, out, depth + 1)?;
+        } else if meta.is_file() {
             out.push(path);
         }
     }
@@ -1820,6 +1843,25 @@ pub fn generate_manifest_json(app: &DiscoveredApp, app_id: &str) -> String {
     serde_json::to_string_pretty(&manifest).unwrap_or_default()
 }
 
+/// Escape a value for embedding in a generated Venta string literal.
+/// Route directory names are attacker-controlled in an untrusted checkout;
+/// quotes/newlines must never break out of the literal.
+fn escape_venta_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn generate_venta_code(app: &DiscoveredApp) -> String {
     let mut out = String::new();
     out.push_str(
@@ -1886,7 +1928,7 @@ pub fn generate_venta_code(app: &DiscoveredApp) -> String {
             };
             out.push_str(&format!(
                 "    m.add_page_route_with_mode(\"{}\", {}, {}, {});\n",
-                r.canonical_pattern,
+                escape_venta_string(&r.canonical_pattern),
                 r.layout_chain.len(),
                 r.id,
                 mode_code
@@ -1895,7 +1937,9 @@ pub fn generate_venta_code(app: &DiscoveredApp) -> String {
             for m in &r.methods {
                 out.push_str(&format!(
                     "    m.add_api_route(\"{}\", \"{}\", {});\n",
-                    m, r.canonical_pattern, r.id
+                    escape_venta_string(m),
+                    escape_venta_string(&r.canonical_pattern),
+                    r.id
                 ));
             }
         }
@@ -2267,14 +2311,27 @@ pub fn compute_content_digest(content: &str) -> String {
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    copy_dir_recursive_depth(src, dst, 0)
+}
+
+fn copy_dir_recursive_depth(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> {
+    if depth > 32 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "directory nesting too deep",
+        ));
+    }
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            continue; // Never copy through symlinks out of the public dir
+        }
         let dest_path = dst.join(entry.file_name());
         if ty.is_dir() {
-            copy_dir_recursive(&entry.path(), &dest_path)?;
-        } else {
+            copy_dir_recursive_depth(&entry.path(), &dest_path, depth + 1)?;
+        } else if ty.is_file() {
             fs::copy(entry.path(), dest_path)?;
         }
     }
@@ -2327,8 +2384,16 @@ pub fn export_static_site(
                 "Home".to_string()
             } else {
                 let seg = route.canonical_pattern.trim_start_matches('/');
-                format!("{}{}", seg[..1].to_uppercase(), &seg[1..])
+                let mut chars = seg.chars();
+                match chars.next() {
+                    Some(first) => {
+                        format!("{}{}", first.to_uppercase(), chars.as_str())
+                    }
+                    None => "Home".to_string(),
+                }
             };
+            let title = escape_html(&title);
+            let canonical_pattern_html = escape_html(&route.canonical_pattern);
 
             let html_content = format!(
                 r#"<!DOCTYPE html>
@@ -2354,7 +2419,7 @@ pub fn export_static_site(
 </body>
 </html>
 "#,
-                title, title, route.canonical_pattern
+                title, title, canonical_pattern_html
             );
 
             fs::write(&target_file, &html_content)?;

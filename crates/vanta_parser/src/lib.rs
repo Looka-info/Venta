@@ -7,14 +7,60 @@ use vanta_diagnostics::{codes, Diagnostic, DiagnosticBag};
 use vanta_lexer::{Token, TokenKind};
 use vanta_source::Span;
 
+/// Maximum recursive-descent nesting depth. Without a cap, a source file
+/// with tens of thousands of nested parentheses/unary operators/blocks
+/// overflows the stack and aborts the compiler instead of erroring.
+pub const MAX_PARSE_DEPTH: usize = 64;
+
+/// Maximum operators/postfix links in one expression chain. Long flat
+/// chains (a+a+a+... or x.y.y.y...) build left-deep ASTs whose later
+/// recursive passes (sema, MIR, drop) overflow the stack.
+pub const MAX_EXPR_CHAIN: usize = 1024;
+
 pub struct Parser {
     tokens: Vec<Token>,
     cursor: usize,
+    depth: usize,
+    depth_error_reported: bool,
 }
 
 impl Parser {
-    pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, cursor: 0 }
+    pub fn new(mut tokens: Vec<Token>) -> Self {
+        if tokens.is_empty() {
+            tokens.push(Token::new(
+                TokenKind::Eof,
+                Span::new(vanta_source::FileId(0), 0, 0),
+            ));
+        }
+        Self {
+            tokens,
+            cursor: 0,
+            depth: 0,
+            depth_error_reported: false,
+        }
+    }
+
+    fn enter_depth(&mut self, diags: &mut DiagnosticBag) -> bool {
+        if self.depth >= MAX_PARSE_DEPTH {
+            if !self.depth_error_reported {
+                self.depth_error_reported = true;
+                diags.emit(
+                    Diagnostic::error(format!(
+                        "Source nesting exceeds maximum depth of {}",
+                        MAX_PARSE_DEPTH
+                    ))
+                    .with_code(codes::E0004_SYNTAX_ERROR)
+                    .with_span(self.current_span()),
+                );
+            }
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
     }
 
     fn current(&self) -> &Token {
@@ -733,6 +779,15 @@ impl Parser {
     // --- Type Parsing ---
 
     fn parse_type(&mut self, diags: &mut DiagnosticBag) -> Option<TypeExpr> {
+        if !self.enter_depth(diags) {
+            return None;
+        }
+        let result = self.parse_type_inner(diags);
+        self.leave_depth();
+        result
+    }
+
+    fn parse_type_inner(&mut self, diags: &mut DiagnosticBag) -> Option<TypeExpr> {
         let start_span = self.current_span();
         match self.peek() {
             TokenKind::I8 => {
@@ -974,6 +1029,15 @@ impl Parser {
     // --- Statement & Block Parsing ---
 
     pub fn parse_block(&mut self, diags: &mut DiagnosticBag) -> Option<Block> {
+        if !self.enter_depth(diags) {
+            return None;
+        }
+        let result = self.parse_block_inner(diags);
+        self.leave_depth();
+        result
+    }
+
+    pub fn parse_block_inner(&mut self, diags: &mut DiagnosticBag) -> Option<Block> {
         let start_span = self.current_span();
         self.expect(TokenKind::LBrace, diags)?;
 
@@ -1191,9 +1255,35 @@ impl Parser {
     }
 
     fn parse_expr_precedence(&mut self, min_bp: u8, diags: &mut DiagnosticBag) -> Option<Expr> {
+        if !self.enter_depth(diags) {
+            return None;
+        }
+        let result = self.parse_expr_precedence_inner(min_bp, diags);
+        self.leave_depth();
+        result
+    }
+
+    fn parse_expr_precedence_inner(
+        &mut self,
+        min_bp: u8,
+        diags: &mut DiagnosticBag,
+    ) -> Option<Expr> {
         let mut lhs = self.parse_prefix_expr(diags)?;
+        let mut chain_len = 0usize;
 
         while let Some((l_bp, r_bp, bin_op)) = Self::get_infix_binding_power(self.peek()) {
+            chain_len += 1;
+            if chain_len > MAX_EXPR_CHAIN {
+                diags.emit(
+                    Diagnostic::error(format!(
+                        "Expression chain exceeds maximum of {} operators",
+                        MAX_EXPR_CHAIN
+                    ))
+                    .with_code(codes::E0004_SYNTAX_ERROR)
+                    .with_span(self.current_span()),
+                );
+                return None;
+            }
             if l_bp < min_bp {
                 break;
             }
@@ -1215,6 +1305,15 @@ impl Parser {
     }
 
     fn parse_prefix_expr(&mut self, diags: &mut DiagnosticBag) -> Option<Expr> {
+        if !self.enter_depth(diags) {
+            return None;
+        }
+        let result = self.parse_prefix_expr_inner(diags);
+        self.leave_depth();
+        result
+    }
+
+    fn parse_prefix_expr_inner(&mut self, diags: &mut DiagnosticBag) -> Option<Expr> {
         let start_span = self.current_span();
         match self.peek() {
             TokenKind::Minus => {
@@ -1271,8 +1370,21 @@ impl Parser {
 
     fn parse_postfix_expr(&mut self, diags: &mut DiagnosticBag) -> Option<Expr> {
         let mut expr = self.parse_primary_expr(diags)?;
+        let mut chain_len = 0usize;
 
         loop {
+            chain_len += 1;
+            if chain_len > MAX_EXPR_CHAIN {
+                diags.emit(
+                    Diagnostic::error(format!(
+                        "Expression chain exceeds maximum of {} postfix links",
+                        MAX_EXPR_CHAIN
+                    ))
+                    .with_code(codes::E0004_SYNTAX_ERROR)
+                    .with_span(self.current_span()),
+                );
+                return None;
+            }
             match self.peek() {
                 TokenKind::LParen => {
                     // Function Call
@@ -1370,6 +1482,15 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self, diags: &mut DiagnosticBag) -> Option<Pattern> {
+        if !self.enter_depth(diags) {
+            return None;
+        }
+        let result = self.parse_pattern_inner(diags);
+        self.leave_depth();
+        result
+    }
+
+    fn parse_pattern_inner(&mut self, diags: &mut DiagnosticBag) -> Option<Pattern> {
         let start_span = self.current_span();
         match self.peek() {
             TokenKind::Underscore => {
@@ -2482,5 +2603,39 @@ mod tests {
             }
             _ => panic!("Expected extern single fn"),
         }
+    }
+    #[test]
+    fn test_deeply_nested_input_errors_instead_of_stack_overflow() {
+        for src in [
+            format!(
+                "fn main() -> i64 {{ return {}1{}; }}",
+                "(".repeat(20_000),
+                ")".repeat(20_000)
+            ),
+            format!("fn main() -> i64 {{ return {}1; }}", "-".repeat(20_000)),
+            format!(
+                "fn main() -> i64 {{ {} return 1; {} }}",
+                "if true { ".repeat(5_000),
+                "}".repeat(5_000)
+            ),
+        ] {
+            let mut sm = SourceMap::new();
+            let id = sm.add_file("nested.va".into(), src);
+            let file = sm.get_file(id).unwrap();
+            let mut diags = DiagnosticBag::new();
+            let mut lexer = Lexer::new(&file);
+            let tokens = lexer.tokenize(&mut diags);
+            let mut parser = Parser::new(tokens);
+            let _program = parser.parse_program(&mut diags);
+            assert!(diags.has_errors(), "deep nesting must be a diagnostic");
+        }
+    }
+
+    #[test]
+    fn test_empty_token_stream_does_not_panic() {
+        let mut diags = DiagnosticBag::new();
+        let mut parser = Parser::new(Vec::new());
+        let program = parser.parse_program(&mut diags);
+        assert!(program.items.is_empty());
     }
 }

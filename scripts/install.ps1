@@ -301,23 +301,39 @@ if ($VantacSrc -and $VantaSrc) {
     # Remote download fallback
     $ZipName = "vanta-$Version-x86_64-pc-windows-msvc.zip"
     $ReleaseUrl = "https://github.com/Looka-info/Venta/releases/download/$Version/$ZipName"
-    $TempZip = Join-Path $env:TEMP $ZipName
+    $TempDir = Join-Path $env:TEMP ("vanta_inst_" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
+    $TempZip = Join-Path $TempDir $ZipName
 
     Write-Host ("--> Downloading release archive from GitHub Releases ({0})..." -f $ReleaseUrl) -ForegroundColor Cyan
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
         Invoke-WebRequest -Uri $ReleaseUrl -OutFile $TempZip -UseBasicParsing
-        Write-Host ("--> Extracting {0} into {1}..." -f $ZipName, $Prefix) -ForegroundColor Cyan
-        Expand-Archive -Path $TempZip -DestinationPath $Prefix -Force
-        Remove-Item $TempZip -Force -ErrorAction SilentlyContinue
 
-        if (Test-Path (Join-Path $BinDest "vantac.exe")) {
-            $InstalledFiles.Add("bin/vantac.exe")
+        # Verify against the published .sha256 sidecar; fail closed.
+        $TempSha = "$TempZip.sha256"
+        Invoke-WebRequest -Uri "$ReleaseUrl.sha256" -OutFile $TempSha -UseBasicParsing
+        $Expected = ((Get-Content $TempSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+        $Actual = (Get-FileHash -Path $TempZip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($Expected -notmatch '^[0-9a-f]{64}$' -or $Actual -ne $Expected) {
+            throw "SHA-256 verification failed for $ZipName"
         }
-        if (Test-Path (Join-Path $BinDest "vanta.exe")) {
-            $InstalledFiles.Add("bin/vanta.exe")
+        Write-Host "--> SHA-256 verified." -ForegroundColor Green
+
+        # Extract to the temp dir, then copy only the expected binaries
+        # through Safe-CopyFile (never expand straight over the prefix).
+        $ExtractDir = Join-Path $TempDir "extract"
+        Expand-Archive -Path $TempZip -DestinationPath $ExtractDir -Force
+        $FoundVantac = Get-ChildItem -Path $ExtractDir -Recurse -Filter "vantac.exe" | Select-Object -First 1
+        $FoundVanta = Get-ChildItem -Path $ExtractDir -Recurse -Filter "vanta.exe" | Select-Object -First 1
+        if (-not $FoundVantac -or -not $FoundVanta) {
+            throw "Release archive did not contain vantac.exe and vanta.exe"
         }
+        Safe-CopyFile $FoundVantac.FullName (Join-Path $BinDest "vantac.exe") "bin/vantac.exe"
+        Safe-CopyFile $FoundVanta.FullName (Join-Path $BinDest "vanta.exe") "bin/vanta.exe"
+        Remove-Item $TempDir -Recurse -Force -ErrorAction SilentlyContinue
     } catch {
+        Remove-Item $TempDir -Recurse -Force -ErrorAction SilentlyContinue
         Write-Error ("Failed to install Vanta: could not find local binaries, and remote release asset '{0}' is not yet published to GitHub Releases for version '{1}'. To install Vanta during the pre-release phase, download the build artifact from GitHub Actions (workflow 'windows-package.yml') or build from source with 'cargo build --release --bin vantac --bin vanta'." -f $ZipName, $Version)
         Rollback-Installation
         exit 1

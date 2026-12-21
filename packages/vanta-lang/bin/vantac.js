@@ -31,10 +31,7 @@ function getCandidates() {
         path.join(PKG_ROOT, 'dist', binName),
         path.join(home, '.venta', 'bin', binName),
         path.join(home, '.vanta', 'bin', binName),
-        path.join(home, '.local', 'bin', binName),
-        path.join(PKG_ROOT, '..', '..', 'target', 'release', binName),
-        path.join(PKG_ROOT, '..', '..', 'target', 'debug', binName),
-        path.join(PKG_ROOT, '..', '..', 'bin', binName)
+        path.join(home, '.local', 'bin', binName)
       );
     }
   }

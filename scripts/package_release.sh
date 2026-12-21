@@ -30,6 +30,26 @@ if [ -z "${TARGET}" ]; then
     fi
 fi
 
+# VERSION/TARGET reach a recursive delete below; allowlist them strictly.
+if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9][0-9A-Za-z.-]*$'; then
+    echo "Error: invalid version '${VERSION}'"
+    exit 2
+fi
+case "${TARGET}" in
+    x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|aarch64-apple-darwin|x86_64-apple-darwin)
+        ;;
+    *)
+        echo "Error: unsupported target '${TARGET}'"
+        exit 2
+        ;;
+esac
+# Binaries are built for the host; refuse to mislabel a foreign target.
+HOST_TRIPLE="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+if [ -n "${HOST_TRIPLE}" ] && [ "${HOST_TRIPLE}" != "${TARGET}" ]; then
+    echo "Error: host is ${HOST_TRIPLE}, cannot package native binaries as ${TARGET}"
+    exit 2
+fi
+
 PKG_NAME="vanta-v${VERSION}-${TARGET}"
 DIST_DIR="${REPO_ROOT}/dist"
 STAGE_DIR="${DIST_DIR}/${PKG_NAME}"
@@ -38,16 +58,16 @@ echo "=== Packaging Vanta v${VERSION} for ${TARGET} ==="
 
 # 1. Compile release binaries with Cargo
 echo "--> Building release binaries (vantac, vanta, ventanext-gen)..."
-cargo build --release --bin vantac --bin vanta --bin ventanext-gen
+cargo build --locked --release --bin vantac --bin vanta --bin ventanext-gen
 
 # 2. Compile static runtime archive libvanta_rt.a
 echo "--> Building static runtime archive (libvanta_rt.a)..."
-TMP_O="/tmp/vanta_rt_pkg_$$.o"
+TMP_O="$(mktemp "${TMPDIR:-/tmp}/vanta_rt_pkg.XXXXXX.o")"
 CC_BIN="gcc"
 if ! command -v gcc >/dev/null 2>&1; then
     CC_BIN="clang"
 fi
-"${CC_BIN}" -c -O2 -fPIC -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 "${REPO_ROOT}/runtime/vanta_rt.c" -o "${TMP_O}"
+"${CC_BIN}" -c -O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 "${REPO_ROOT}/runtime/vanta_rt.c" -o "${TMP_O}"
 ar rcs "${REPO_ROOT}/runtime/libvanta_rt.a" "${TMP_O}"
 rm -f "${TMP_O}"
 

@@ -109,6 +109,15 @@ pub struct Response {
 
 pub fn new_easy() -> Easy {
     let handle = curl_easy_init();
+    if handle != 0 {
+        // Safe defaults: bounded time, http/https only (no file:// etc.),
+        // bounded download size. Callers may override after creation.
+        curl_easy_setopt(handle, 13, 30);
+        curl_easy_setopt(handle, 78, 10);
+        curl_easy_setopt(handle, 181, 3);
+        curl_easy_setopt(handle, 114, 268435456);
+        curl_easy_setopt(handle, 68, 5);
+    }
     Easy { handle: handle }
 }
 

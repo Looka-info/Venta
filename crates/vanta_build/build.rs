@@ -143,7 +143,8 @@ fn main() {
     });
 
     if let Some(rev) = git_rev {
-        if !rev.is_empty() {
+        // A newline here would inject extra cargo directives.
+        if !rev.is_empty() && rev.len() <= 64 && rev.chars().all(|c| c.is_ascii_hexdigit()) {
             println!("cargo:rustc-env=VENTA_BUILD_GIT_REV={}", rev);
         }
     }

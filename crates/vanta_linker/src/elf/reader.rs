@@ -79,11 +79,22 @@ pub fn parse_elf64_object(path: &Path, data: &[u8], object_id: usize) -> LinkRes
     let e_shnum = u16::from_le_bytes([data[60], data[61]]) as usize;
     let e_shstrndx = u16::from_le_bytes([data[62], data[63]]) as usize;
 
-    if e_shentsize < 64 || e_shoff + e_shnum * e_shentsize > data.len() {
+    let sh_table_end = e_shnum
+        .checked_mul(e_shentsize)
+        .and_then(|n| e_shoff.checked_add(n));
+    if e_shentsize < 64 || sh_table_end.is_none_or(|end| end > data.len()) {
         return Err(LinkerError::MalformedInput {
             path: path.to_path_buf(),
             offset: e_shoff,
             message: "Section header table out of bounds".into(),
+        });
+    }
+
+    if e_shstrndx >= e_shnum && e_shnum > 0 {
+        return Err(LinkerError::MalformedInput {
+            path: path.to_path_buf(),
+            offset: e_shoff,
+            message: "Section header string table index out of bounds".into(),
         });
     }
 
@@ -99,7 +110,10 @@ pub fn parse_elf64_object(path: &Path, data: &[u8], object_id: usize) -> LinkRes
             .try_into()
             .unwrap(),
     ) as usize;
-    if shstr_offset + shstr_size > data.len() {
+    if shstr_offset
+        .checked_add(shstr_size)
+        .is_none_or(|end| end > data.len())
+    {
         return Err(LinkerError::MalformedInput {
             path: path.to_path_buf(),
             offset: shstr_offset,
@@ -210,7 +224,10 @@ pub fn parse_elf64_object(path: &Path, data: &[u8], object_id: usize) -> LinkRes
             let data_slice = if s.sh_type == SHT_NOBITS {
                 Vec::new()
             } else {
-                if s.sh_offset + s.sh_size > data.len() {
+                if s.sh_offset
+                    .checked_add(s.sh_size)
+                    .is_none_or(|end| end > data.len())
+                {
                     return Err(LinkerError::MalformedInput {
                         path: path.to_path_buf(),
                         offset: s.sh_offset,
@@ -235,10 +252,30 @@ pub fn parse_elf64_object(path: &Path, data: &[u8], object_id: usize) -> LinkRes
 
     // 4. Parse Symbol Table
     if let (Some(sym_idx), Some(str_idx)) = (symtab_idx, strtab_idx) {
-        let sym_sec = &raw_sections[sym_idx];
-        let str_sec = &raw_sections[str_idx];
+        let Some(sym_sec) = raw_sections.get(sym_idx) else {
+            return Err(LinkerError::MalformedInput {
+                path: path.to_path_buf(),
+                offset: 0,
+                message: "ELF symtab section index out of bounds".into(),
+            });
+        };
+        let Some(str_sec) = raw_sections.get(str_idx) else {
+            return Err(LinkerError::MalformedInput {
+                path: path.to_path_buf(),
+                offset: 0,
+                message: "ELF strtab section index out of bounds".into(),
+            });
+        };
 
-        if str_sec.sh_offset + str_sec.sh_size > data.len() {
+        if sym_sec
+            .sh_offset
+            .checked_add(sym_sec.sh_size)
+            .is_none_or(|end| end > data.len())
+            || str_sec
+                .sh_offset
+                .checked_add(str_sec.sh_size)
+                .is_none_or(|end| end > data.len())
+        {
             return Err(LinkerError::MalformedInput {
                 path: path.to_path_buf(),
                 offset: str_sec.sh_offset,
@@ -314,6 +351,16 @@ pub fn parse_elf64_object(path: &Path, data: &[u8], object_id: usize) -> LinkRes
     // 5. Parse Relocations (.rela.*)
     for s in &raw_sections {
         if s.sh_type == SHT_RELA {
+            if s.sh_offset
+                .checked_add(s.sh_size)
+                .is_none_or(|end| end > data.len())
+            {
+                return Err(LinkerError::MalformedInput {
+                    path: path.to_path_buf(),
+                    offset: s.sh_offset,
+                    message: "ELF relocation section out of bounds".into(),
+                });
+            }
             let target_sec_idx = s.sh_info as usize;
             let reloc_count = s.sh_size / 24;
 

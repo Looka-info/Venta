@@ -1,7 +1,6 @@
 target/
 .cargo/
 **/*.rs.bk
-Cargo.lock
 *.o
 *.obj
 *.out

@@ -438,8 +438,41 @@ fn handle_run(args: &[String]) {
         linker = LinkerKind::System;
     }
 
-    let temp_dir = std::env::temp_dir().join(format!("vanta_run_{}", process::id()));
-    let _ = fs::create_dir_all(&temp_dir);
+    // Exclusive random temp dir: a predictable name lets a local attacker
+    // pre-plant a symlink and get writes/exec/deletes in a victim directory.
+    let temp_dir = {
+        let mut created = None;
+        for attempt in 0..100u32 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let cand = std::env::temp_dir().join(format!(
+                "vanta_run_{}_{}_{}",
+                process::id(),
+                nanos,
+                attempt
+            ));
+            match fs::create_dir(&cand) {
+                Ok(()) => {
+                    created = Some(cand);
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    eprintln!("Error: could not create temp dir: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        match created {
+            Some(d) => d,
+            None => {
+                eprintln!("Error: could not create temp dir");
+                process::exit(1);
+            }
+        }
+    };
     let temp_exe = temp_dir.join(if target.spec().os == vanta_driver::Os::Windows {
         "vanta_bin.exe"
     } else {

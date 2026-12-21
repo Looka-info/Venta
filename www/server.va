@@ -91,7 +91,7 @@ fn main() -> i64 {
 
     let html_body = load_document();
 
-    let server_fd = net::listen(port);
+    let server_fd = net::listen_local(port);
     if server_fd < 0 {
         print_str("[Error] Failed to bind TCP listener to port ");
         print_i64(port);
@@ -133,7 +133,7 @@ fn main() -> i64 {
 
             if is_api_status {
                 print_str("        --> Handling 200 OK /api/status (JSON)\n");
-                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nServer: Venta-Native-HTTP/1.0\r\nConnection: close\r\n\r\n";
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nServer: Venta-Native-HTTP/1.0\r\nConnection: close\r\n\r\n";
                 let json_body = "{\"status\":\"online\",\"language\":\"Venta\",\"version\":\"1.0.0-rc.2\",\"architecture\":\"x86_64-unknown-linux-gnu\",\"compiler\":\"vantac\",\"page_authored_in\":\"Pure Venta (www/page.va)\",\"safety\":\"100% Guaranteed Affine Borrow Safety\"}\n";
                 net::write(client_fd, header);
                 net::write(client_fd, json_body);

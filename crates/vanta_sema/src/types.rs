@@ -85,8 +85,8 @@ impl StructDef {
         span: Span,
     ) -> Self {
         let mut fields = Vec::with_capacity(raw_fields.len());
-        let mut current_offset = 0;
-        let mut max_align = 1;
+        let mut current_offset: usize = 0;
+        let mut max_align: usize = 1;
         let mut all_copy = true;
 
         if name == "v256"
@@ -115,9 +115,9 @@ impl StructDef {
                 all_copy = false;
             }
             // Natural alignment padding: align offset up to field's natural alignment
-            current_offset = (current_offset + align - 1) & !(align - 1);
+            current_offset = current_offset.saturating_add(align - 1) & !(align - 1);
             let field_offset = current_offset;
-            current_offset += size;
+            current_offset = current_offset.saturating_add(size);
 
             fields.push(StructField {
                 name: fname,
@@ -130,7 +130,7 @@ impl StructDef {
 
         // Round total size up to struct alignment
         let total_size = if max_align > 0 {
-            (current_offset + max_align - 1) & !(max_align - 1)
+            current_offset.saturating_add(max_align - 1) & !(max_align - 1)
         } else {
             current_offset
         };
@@ -233,7 +233,7 @@ impl EnumDef {
                     all_copy = false;
                 }
 
-                curr_offset = (curr_offset + align - 1) & !(align - 1);
+                curr_offset = curr_offset.saturating_add(align - 1) & !(align - 1);
                 offsets.push(curr_offset);
                 curr_offset = curr_offset
                     .checked_add(size)
@@ -259,9 +259,9 @@ impl EnumDef {
         let unaligned_total = if max_variant_size == 0 {
             tag_size
         } else {
-            payload_offset + max_variant_size
+            payload_offset.saturating_add(max_variant_size)
         };
-        let total_size = (unaligned_total + overall_align - 1) & !(overall_align - 1);
+        let total_size = unaligned_total.saturating_add(overall_align - 1) & !(overall_align - 1);
 
         Ok(Self {
             name,
@@ -525,7 +525,9 @@ impl Type {
                     8
                 }
             }
-            Type::Array { inner, len } => inner.size_with_context(structs, enums) * len,
+            Type::Array { inner, len } => {
+                inner.size_with_context(structs, enums).saturating_mul(*len)
+            }
             Type::Struct(name) => {
                 if name == "v512"
                     || name == "Simd512"
@@ -637,7 +639,7 @@ impl Type {
                     8 // 64-bit pointers on x86-64
                 }
             }
-            Type::Array { inner, len } => inner.size_in_bytes() * len,
+            Type::Array { inner, len } => inner.size_in_bytes().saturating_mul(*len),
             Type::Struct(_) | Type::Enum(_) => {
                 if self.is_vec() || self.is_string() {
                     24

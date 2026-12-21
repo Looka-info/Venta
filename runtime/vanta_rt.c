@@ -205,14 +205,32 @@ void vanta_vec_init(VantaVec *vec) {
 void vanta_vec_push(VantaVec *vec, int64_t val, int64_t elem_size) {
     if (vec == NULL) return;
     if (elem_size <= 0) elem_size = 8;
+    if (vec->len < 0 || vec->cap < 0) {
+        vanta_panic("vec capacity overflow", 21);
+    }
     if (vec->len >= vec->cap) {
-        int64_t new_cap = (vec->cap == 0) ? 4 : (vec->cap * 2);
-        int64_t new_size = new_cap * elem_size;
+        int64_t new_cap;
+        int64_t new_size;
+        if (vec->cap == 0) {
+            new_cap = 4;
+        } else if (__builtin_mul_overflow(vec->cap, 2, &new_cap)) {
+            vanta_panic("vec capacity overflow", 21);
+            return;
+        }
+        if (__builtin_mul_overflow(new_cap, elem_size, &new_size) || new_size <= 0) {
+            vanta_panic("vec capacity overflow", 21);
+            return;
+        }
         vec->data = vanta_realloc(vec->data, (uint64_t)new_size);
         vec->cap = new_cap;
     }
+    int64_t offset;
+    if (__builtin_mul_overflow(vec->len, elem_size, &offset)) {
+        vanta_panic("vec capacity overflow", 21);
+        return;
+    }
     const void *src = (elem_size > 8) ? (const void *)val : (const void *)&val;
-    memcpy((char *)vec->data + (vec->len * elem_size), src, (size_t)elem_size);
+    memcpy((char *)vec->data + offset, src, (size_t)elem_size);
     vec->len++;
 }
 
@@ -224,7 +242,14 @@ int64_t vanta_vec_pop(VantaVec *vec, int64_t elem_size) {
     if (elem_size <= 0) elem_size = 8;
     vec->len--;
     int64_t val = 0;
-    memcpy(&val, (char *)vec->data + (vec->len * elem_size), (size_t)elem_size);
+    int64_t offset;
+    if (__builtin_mul_overflow(vec->len, elem_size, &offset)) {
+        vanta_panic("vec capacity overflow", 21);
+    }
+    // val is 8 bytes: copying elem_size bytes for struct elements would
+    // smash the stack. Only the first word is returnable via this ABI.
+    size_t copy_len = elem_size > 8 ? 8 : (size_t)elem_size;
+    memcpy(&val, (char *)vec->data + offset, copy_len);
     return val;
 }
 
@@ -234,7 +259,11 @@ void *vanta_vec_index(VantaVec *vec, int64_t index, int64_t elem_size) {
         vanta_bounds_check_fail(index, len);
     }
     if (elem_size <= 0) elem_size = 8;
-    return (char *)vec->data + (index * elem_size);
+    int64_t offset;
+    if (__builtin_mul_overflow(index, elem_size, &offset)) {
+        vanta_panic("vec capacity overflow", 21);
+    }
+    return (char *)vec->data + offset;
 }
 
 void vanta_vec_free(VantaVec *vec) {
@@ -310,10 +339,13 @@ void vanta_str_push_str(VantaString *s, const char *ptr, int64_t len) {
         vanta_panic("string length overflow", 22);
     }
 
-    if (needed_len > s->cap) {
+    if (needed_len >= s->cap) {
         int64_t new_cap = (s->cap == 0) ? 8 : (s->cap * 2);
-        if (new_cap < needed_len) {
-            new_cap = needed_len;
+        if (new_cap <= needed_len) {
+            if (__builtin_add_overflow(needed_len, 1, &new_cap)) {
+                vanta_panic("string capacity overflow", 24);
+                return;
+            }
         }
         if (new_cap < 0 || new_cap > 0x7fffffffffffffffLL) {
             vanta_panic("string capacity overflow", 24);
@@ -327,6 +359,7 @@ void vanta_str_push_str(VantaString *s, const char *ptr, int64_t len) {
 
     memcpy(s->data + s->len, ptr, (size_t)len);
     s->len = needed_len;
+    s->data[s->len] = '\0';
 }
 
 int64_t vanta_str_len(const VantaString *s) {
@@ -355,10 +388,11 @@ void vanta_str_clone(VantaString *dest, const VantaString *src) {
         dest->cap = 0;
         return;
     }
-    dest->data = (char *)vanta_alloc((uint64_t)src->len);
+    dest->data = (char *)vanta_alloc((uint64_t)src->len + 1);
     memcpy(dest->data, src->data, (size_t)src->len);
+    dest->data[src->len] = '\0';
     dest->len = src->len;
-    dest->cap = src->len;
+    dest->cap = src->len + 1;
 }
 
 int64_t vanta_str_equals(const char *p1, int64_t len1, const char *p2, int64_t len2) {
@@ -485,8 +519,13 @@ int64_t vanta_io_read_stdin(VantaString *dest) {
 
     size_t total = 0;
     while (1) {
+        if (total >= (size_t)256 * 1024 * 1024) {
+            free(buf);
+            return -1002;
+        }
         if (total >= cap) {
             size_t new_cap = cap * 2;
+            if (new_cap > (size_t)256 * 1024 * 1024) new_cap = (size_t)256 * 1024 * 1024;
             char *new_buf = (char *)realloc(buf, new_cap);
             if (new_buf == NULL) {
                 free(buf);
@@ -535,6 +574,7 @@ int64_t vanta_fs_read_to_string(const char *path, uint64_t path_len, VantaString
     dest->len = 0;
     dest->cap = 0;
     if (path == NULL) return -1;
+    if (memchr(path, '\0', (size_t)path_len) != NULL) return -1;
 
     char stack_path[1024];
     char *p_path = stack_path;
@@ -565,6 +605,7 @@ int64_t vanta_fs_read_to_string(const char *path, uint64_t path_len, VantaString
     struct stat st;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
         init_cap = (size_t)st.st_size;
+        if (init_cap > (size_t)256 * 1024 * 1024) init_cap = (size_t)256 * 1024 * 1024;
     }
 #endif
 
@@ -577,8 +618,14 @@ int64_t vanta_fs_read_to_string(const char *path, uint64_t path_len, VantaString
 
     size_t total = 0;
     while (1) {
+        if (total >= (size_t)256 * 1024 * 1024) {
+            free(buf);
+            close(fd);
+            return -1002;
+        }
         if (total >= cap) {
             size_t new_cap = cap * 2;
+            if (new_cap > (size_t)256 * 1024 * 1024) new_cap = (size_t)256 * 1024 * 1024;
             char *new_buf = (char *)realloc(buf, new_cap);
             if (new_buf == NULL) {
                 free(buf);
@@ -626,6 +673,7 @@ int64_t vanta_fs_read_to_string(const char *path, uint64_t path_len, VantaString
 
 int64_t vanta_fs_write(const char *path, uint64_t path_len, const char *data, uint64_t data_len) {
     if (path == NULL) return -1;
+    if (memchr(path, '\0', (size_t)path_len) != NULL) return -1;
     char stack_path[1024];
     char *p_path = stack_path;
     if (path_len >= sizeof(stack_path)) {
@@ -701,7 +749,7 @@ typedef int socklen_t;
 #include <netdb.h>
 #endif
 
-int64_t vanta_net_listen(int64_t port) {
+static int64_t vanta_net_listen_impl(int64_t port, int loopback_only) {
     if (port <= 0 || port > 65535) return -1;
 #ifdef _WIN32
     static int wsa_inited = 0;
@@ -720,7 +768,7 @@ int64_t vanta_net_listen(int64_t port) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_addr.s_addr = loopback_only ? htonl(INADDR_LOOPBACK) : INADDR_ANY;
     addr.sin_port = htons((uint16_t)port);
 
     if (bind(server_fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
@@ -744,11 +792,35 @@ int64_t vanta_net_listen(int64_t port) {
     return (int64_t)server_fd;
 }
 
+int64_t vanta_net_listen(int64_t port) {
+    return vanta_net_listen_impl(port, 0);
+}
+
+/* Bind 127.0.0.1 only: dev/showcase servers must not be LAN-reachable. */
+int64_t vanta_net_listen_loopback(int64_t port) {
+    return vanta_net_listen_impl(port, 1);
+}
+
 int64_t vanta_net_accept(int64_t server_fd) {
     if (server_fd < 0) return -1;
     struct sockaddr_in client_addr;
     socklen_t client_len = sizeof(client_addr);
     int client_fd = accept((int)server_fd, (struct sockaddr *)&client_addr, &client_len);
+    if (client_fd >= 0) {
+        /* Bound every accepted connection so one idle/slow client cannot
+           stall a single-threaded server forever (slowloris). */
+#ifdef _WIN32
+        DWORD timeout_ms = 5000;
+        setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+        setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+#else
+        struct timeval tv;
+        tv.tv_sec = 5;
+        tv.tv_usec = 0;
+        setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
+    }
     return (int64_t)client_fd;
 }
 
@@ -770,7 +842,11 @@ int64_t vanta_net_write(int64_t client_fd, const char *data, uint64_t len) {
     if (data == NULL || len == 0) return 0;
     size_t total = 0;
     while (total < (size_t)len) {
+#ifdef MSG_NOSIGNAL
+        ssize_t n = send((int)client_fd, data + total, (size_t)len - total, MSG_NOSIGNAL);
+#else
         ssize_t n = send((int)client_fd, data + total, (size_t)len - total, 0);
+#endif
         if (n <= 0) {
             if (errno == EINTR) continue;
             break;
@@ -801,6 +877,7 @@ int64_t vanta_net_connect(const char *host, uint64_t host_len, int64_t port) {
     }
 #endif
     if (host == NULL || host_len == 0 || port <= 0 || port > 65535) return -1;
+    if (memchr(host, '\0', (size_t)host_len) != NULL) return -1;
     char host_buf[256];
     if (host_len >= sizeof(host_buf)) return -1;
     memcpy(host_buf, host, host_len);
@@ -848,9 +925,20 @@ int64_t vanta_read_stream_to_i64(void *p) {
 }
 
 size_t vanta_curl_write_callback(char *ptr, size_t size, size_t nmemb, void *userdata) {
-    size_t total = size * nmemb;
+    size_t total;
+    if (__builtin_mul_overflow(size, nmemb, &total)) {
+        return 0;
+    }
     if (userdata != NULL && total > 0) {
-        vanta_str_push_str((VantaString *)userdata, ptr, (int64_t)total);
+        VantaString *dest = (VantaString *)userdata;
+        // Cap buffered response size so a hostile server cannot OOM the
+        // client with an endless body. Returning 0 aborts the transfer.
+        const int64_t MAX_CURL_RESPONSE_BYTES = 256 * 1024 * 1024;
+        if (dest->len < 0 || total > (size_t)MAX_CURL_RESPONSE_BYTES ||
+            dest->len > MAX_CURL_RESPONSE_BYTES - (int64_t)total) {
+            return 0;
+        }
+        vanta_str_push_str(dest, ptr, (int64_t)total);
     }
     return total;
 }
@@ -869,7 +957,8 @@ size_t vanta_curl_read_callback(char *buffer, size_t size, size_t nitems, void *
     if (!userdata || !buffer) return 0;
     VantaCurlReadStream *stream = (VantaCurlReadStream *)userdata;
     if (!stream->ptr) return 0;
-    size_t max_bytes = size * nitems;
+    size_t max_bytes;
+    if (__builtin_mul_overflow(size, nitems, &max_bytes)) return 0;
     int64_t remaining = stream->len - stream->offset;
     if (remaining <= 0) return 0;
     size_t to_copy = (size_t)remaining < max_bytes ? (size_t)remaining : max_bytes;

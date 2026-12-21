@@ -121,7 +121,7 @@ if (-not $SkipBuild) {
     Write-Host "--> Building release binaries with Cargo (vantac, vanta)..." -ForegroundColor Cyan
     Push-Location $RepoRoot
     try {
-        & cargo build --release --bin vantac --bin vanta
+        & cargo build --locked --release --bin vantac --bin vanta
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Cargo build failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE

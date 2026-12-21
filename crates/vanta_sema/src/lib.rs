@@ -529,6 +529,15 @@ impl SemanticContext {
             },
         );
         functions.insert(
+            "vanta_net_listen_loopback".into(),
+            FnSignature {
+                name: "vanta_net_listen_loopback".into(),
+                params: vec![("port".into(), Type::I64, false)],
+                ret_type: Type::I64,
+                span: Span::new(vanta_source::FileId(0), 0, 0),
+            },
+        );
+        functions.insert(
             "vanta_net_accept".into(),
             FnSignature {
                 name: "vanta_net_accept".into(),
@@ -1991,6 +2000,18 @@ impl SemanticContext {
             return Some(mangled_name);
         }
 
+        if self.generic_depth >= 16 {
+            diags.emit(
+                Diagnostic::error(format!(
+                    "Recursion limit exceeded while instantiating generic struct '{}'",
+                    name
+                ))
+                .with_code(codes::E0211_RECURSIVE_GENERIC_INSTANTIATION)
+                .with_span(span),
+            );
+            return None;
+        }
+
         let mut substs = HashMap::new();
         for (param, concrete) in generic_s.type_params.iter().zip(type_args.iter()) {
             substs.insert(param.name.name.clone(), concrete.clone());
@@ -2001,17 +2022,29 @@ impl SemanticContext {
             self.active_lifetime_params.insert(lt.name.clone());
         }
 
+        self.generic_depth += 1;
         let mut fields = Vec::new();
         for f in &generic_s.fields {
             let subst_ty = subst_type_expr(&f.ty, &substs);
             let f_ty = self.type_from_ast(&subst_ty, diags);
             fields.push((f.name.name.clone(), f_ty));
         }
+        self.generic_depth -= 1;
 
         self.active_lifetime_params = prev_lts;
 
         let def =
             StructDef::compute_layout(mangled_name.clone(), fields, &self.structs, generic_s.span);
+        if def.total_size > isize::MAX as usize {
+            diags.emit(
+                Diagnostic::error(format!(
+                    "Struct '{}' is too large: layout size overflows addressable memory",
+                    mangled_name
+                ))
+                .with_span(span),
+            );
+            return None;
+        }
         self.structs.insert(mangled_name.clone(), def);
         Some(mangled_name)
     }
@@ -4026,6 +4059,15 @@ impl SemanticAnalyzer {
                         raw.defining_module.clone(),
                         raw.decl.span,
                     );
+                    if def.total_size > isize::MAX as usize {
+                        diags.emit(
+                            Diagnostic::error(format!(
+                                "Struct '{}' is too large: layout size overflows addressable memory",
+                                raw.canonical_name
+                            ))
+                            .with_span(raw.decl.span),
+                        );
+                    }
                     self.ctx.structs.insert(raw.canonical_name.clone(), def);
                     changed = true;
                 } else {

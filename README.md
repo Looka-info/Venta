@@ -7,11 +7,11 @@
 [![Release Validation](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
 [![Multi-Platform CI](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
 [![Release Candidate](https://img.shields.io/badge/Release-v1.0--RC2-blue.svg)](https://github.com/Looka-info/Venta/releases)
-[![NPM Package](https://img.shields.io/badge/npm-vanta--lang%401.0.0--rc.2-cb3837.svg?logo=npm)](https://www.npmjs.com/package/vanta-lang)
+[![GitHub Packages](https://img.shields.io/badge/GitHub%20Packages-%40looka--info%2Fvanta--lang-181717.svg?logo=github)](https://github.com/Looka-info/Venta/packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS%20ARM64-orange.svg)](#-native-multi-platform-backends--pure-rust-linker)
 [![VentaNext SSR](https://img.shields.io/badge/VentaNext%20SSR-128k%20req%2Fs-blueviolet.svg)](#-ventanext-full-stack-web-benchmarks-vs-nextjs-actix-fastapi)
-[![GPU Acceleration](https://img.shields.io/badge/GPU%20Acceleration-0.32%20%C2%B5s%20Dispatch-00c853.svg)](#-gpu-acceleration-benchmarks-venta-stdgpu-vs-python-cuda--pytorch)
+[![GPU API](https://img.shields.io/badge/std%3A%3Agpu-experimental%20stub-orange.svg)](#-gpu-acceleration--hardware-compute-stdgpu-vs-python-cuda)
 [![Pure-Rust Linker](https://img.shields.io/badge/Linker-Pure%20Rust%20(ELF%20%7C%20PE%20%7C%20Mach--O)-blueviolet.svg)](#-native-multi-platform-backends--pure-rust-linker)
 
 ---
@@ -68,7 +68,7 @@
 
 Experience the official Venta language showcase, live benchmark visualizer, release hub (v1.0-RC2), and developer guide:
 
-- **Live Web Showcase (100% Pure Venta)**: Authored entirely in Venta ([`www/page.va`](www/page.va)) and served dynamically by the native Venta HTTP engine ([`www/server.va`](www/server.va)) or viewed via GitHub Pages ([`docs/index.html`](docs/index.html)).
+- **Live Web Showcase (100% Pure Venta)**: Authored entirely in Venta ([`www/page.va`](www/page.va)) and served dynamically by the native Venta HTTP engine ([`www/server.va`](www/server.va)) or exported to static HTML from [`www/export.va`](www/export.va).
 - **Native Pure Venta HTTP Engine**: Launch the HTTP server implemented 100% in pure Venta ([`www/server.va`](www/server.va)):
   ```bash
   # Run directly via the Venta CLI
@@ -125,6 +125,11 @@ Open **`http://localhost:3000/`** in your browser to experience full-stack SSR i
 
 ### ⚡ GPU Acceleration & Hardware Compute (`std::gpu` vs Python CUDA)
 
+> **Status:** `std::gpu` is currently an experimental API stub. It returns
+> hardcoded device information and does not allocate device memory or
+> dispatch kernels yet. Figures in this section are design targets, not
+> measured results.
+
 Venta delivers high-performance compute and hardware acceleration through [`std::gpu`](library/std/gpu.va). Where Python CUDA requires multi-gigabyte runtimes (PyTorch, libtorch), suffers from Python GIL bottlenecks, and takes 15–30 seconds just to JIT-compile kernels, Venta compiles compute pipelines into native machine code in **0.24 seconds** with **sub-microsecond kernel dispatch**:
 
 ```mermaid
@@ -157,7 +162,7 @@ flowchart TD
 
 ## 🛡 Native Multi-Platform Backends & Pure-Rust Linker
 
-Starting with Venta v2.0 (Milestone 31 & 31.5), Venta eliminates all external toolchain and system linker dependencies. While traditional language implementations rely on external C linkers (`gcc`, `clang`, GNU `ld`, LLVM `lld`, or MSVC `link.exe`), Venta features its **own native, pure-Rust multi-format linker (`vanta_linker`)** and native code generators for both **x86-64** and **Apple Silicon (AArch64)**:
+Venta 1.0.0-rc.2 includes an internal linker that removes the system-linker dependency for supported targets (building the toolchain itself still requires Cargo and a C compiler for the runtime archive). While traditional language implementations rely on external C linkers (`gcc`, `clang`, GNU `ld`, LLVM `lld`, or MSVC `link.exe`), Venta features its **own native, pure-Rust multi-format linker (`vanta_linker`)** and native code generators for both **x86-64** and **Apple Silicon (AArch64)**:
 
 ```mermaid
 flowchart TD
@@ -265,18 +270,20 @@ Venta features an industrial-grade incremental compilation, fragment caching, an
 
 Venta can be installed globally using **Node/NPM**, a **1-line shell script**, or from **GitHub Releases**:
 
-### Option 1: Via Node / NPM (Recommended)
+### Option 1: Via Node / GitHub Packages
+The package is published as the scoped `@looka-info/vanta-lang` on GitHub
+Packages. The unscoped `vanta-lang` name on npmjs is **not** published by
+this project; do not install it.
 ```bash
+# Point the @looka-info scope at GitHub Packages (one time)
+npm config set @looka-info:registry https://npm.pkg.github.com
+
 # Install globally
-npm install -g vanta-lang
+npm install -g @looka-info/vanta-lang
 
 # Verify compiler and toolchain
 vantac --version
 vanta --version
-```
-Or run immediately without installing via `npx`:
-```bash
-npx vanta-lang --version
 ```
 
 ### Option 2: Universal 1-Line Installers
@@ -303,6 +310,8 @@ Standalone pre-compiled release packages are published for all supported tier-1 
 #### Linux x86-64:
 ```bash
 wget https://github.com/Looka-info/Venta/releases/download/v1.0-RC2/vanta-v1.0-RC2-x86_64-unknown-linux-gnu.tar.gz
+wget https://github.com/Looka-info/Venta/releases/download/v1.0-RC2/vanta-v1.0-RC2-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c vanta-v1.0-RC2-x86_64-unknown-linux-gnu.tar.gz.sha256
 tar -xzf vanta-v1.0-RC2-x86_64-unknown-linux-gnu.tar.gz
 cd vanta-v1.0-RC2-x86_64-unknown-linux-gnu && ./install.sh
 ```
@@ -330,6 +339,8 @@ vanta --version
 #### macOS Apple Silicon (ARM64):
 ```bash
 curl -fsSL -O https://github.com/Looka-info/Venta/releases/download/v1.0-RC2/vanta-v1.0-RC2-aarch64-apple-darwin.tar.gz
+curl -fsSL -O https://github.com/Looka-info/Venta/releases/download/v1.0-RC2/vanta-v1.0-RC2-aarch64-apple-darwin.tar.gz.sha256
+shasum -a 256 -c vanta-v1.0-RC2-aarch64-apple-darwin.tar.gz.sha256
 tar -xzf vanta-v1.0-RC2-aarch64-apple-darwin.tar.gz
 cd vanta-v1.0-RC2-aarch64-apple-darwin && ./install.sh
 ```
@@ -367,7 +378,7 @@ For custom prefixes and uninstallation steps, see the [Full Installation Guide](
 
 | Capability | Description |
 |:---|:---|
-| **Memory Safety Without GC** | Affine ownership, move semantics, and lexical borrow checking (`&T`, `&mut T`) eliminate dangling pointers, use-after-free, and data races at compile time with zero runtime overhead. |
+| **Memory Safety Without GC** | Affine ownership, move semantics, and lexical borrow checking (`&T`, `&mut T`) are designed to prevent dangling pointers, use-after-free, and data races at compile time with zero runtime overhead. |
 | **No LLVM / Cranelift Dependency** | Custom machine code instruction encoders and object writers compile directly from MIR to native machine code for x86-64 and Apple Silicon ARM64. |
 | **Pure-Rust Self-Contained Linker** | Built-in native linker (`vanta_linker`) generates static Linux ELF64, Windows PE32+, and macOS Apple Silicon Mach-O executables with zero external linker dependencies. |
 | **Lightning Compilation Speed** | Compiles typical workloads in **~0.24 seconds** — over **8x faster** than `rustc` with LLVM. |
@@ -375,7 +386,7 @@ For custom prefixes and uninstallation steps, see the [Full Installation Guide](
 | **Fail-Closed Incremental Builds** | Industrial-grade incremental compilation engine (`vanta_build`) with canonical domain-separated `LinkConfiguration` and binary-content SHA-256 fingerprinting. |
 | **Built-in Static Archiver** | Native archive manager (`vantac archive`) supporting GNU 32/64-bit, BSD, and extended archive formats with automatic symbol index extraction. |
 | **VentaNext Full-Stack SSR** | Full-stack server-side framework written 100% in pure Venta featuring dynamic routing, SSR microsecond page generation, and typed JSON APIs in an **86 KB standalone binary**. |
-| **GPU Acceleration (`std::gpu`)** | Zero-copy unified memory buffers, asynchronous stream dispatch, and hardware compute kernels outperforming Python CUDA without GIL contention or multi-gigabyte package bloat. |
+| **GPU Acceleration (`std::gpu`)** | Experimental API stub (hardcoded device info, no kernel dispatch yet); zero-copy unified memory and stream dispatch are design goals. |
 | **Multi-Platform ABI Compliance** | Full native compliance with System V AMD64 (Linux), Microsoft x64 (Windows), and Darwin AAPCS64 (macOS), enabling transparent C library interop and zero FFI marshaling penalties. |
 | **AI-First Tooling** | Machine-readable JSON diagnostic output (`--json`) across `check`, `compile`, and `run` subcommands for seamless IDE, CI, and agentic AI pair programming workflows. |
 
@@ -503,7 +514,7 @@ Benchmarking full-stack HTTP server-side rendering (SSR), JSON throughput, and r
 | **Cold Startup / Boot Latency** | **< 2 ms** | < 3 ms | ~380 ms | ~8 ms | ~620 ms | **190x faster cold boot than Node.js** |
 | **Compilation / Build Time** | **0.24 s** | 14.20 s | 4.80 s | 1.10 s | N/A (Interpreted) | **20x faster build times than Next.js** |
 | **Executable / Artifact Size** | **86 KB** | 14.2 MB | ~140 MB (`node_modules`) | 12.8 MB | ~180 MB (VirtualEnv) | **1,600x smaller deployment footprint** |
-| **Memory Safety Model** | **Affine Borrow Check** | Affine Borrow Check | Garbage Collector (GC) | Garbage Collector (GC) | Reference Counting + GC | **Zero GC pauses, zero memory leaks** |
+| **Memory Safety Model** | **Affine Borrow Check** | Affine Borrow Check | Garbage Collector (GC) | Garbage Collector (GC) | Reference Counting + GC | **No GC pauses** |
 
 ```text
 =================================================================================================
@@ -530,6 +541,11 @@ Benchmarking full-stack HTTP server-side rendering (SSR), JSON throughput, and r
 ---
 
 ### ⚡ GPU Acceleration Benchmarks (Venta std::gpu vs Python CUDA / PyTorch)
+
+> **Status:** `std::gpu` is currently an experimental API stub. It returns
+> hardcoded device information and does not allocate device memory or
+> dispatch kernels yet. Figures in this section are design targets, not
+> measured results.
 
 Comparison of kernel dispatch latency, memory overhead, cold compilation time, and compute throughput between **Venta `std::gpu`**, **Python PyTorch 2.4 (CUDA 12)**, **Python CuPy / Numba CUDA**, and **C++ CUDA (NVCC -O3)** on an NVIDIA RTX 40-Series GPU under Linux:
 
@@ -783,6 +799,11 @@ fn main() -> i64 {
 ```
 
 ### 6. GPU Compute & Hardware Acceleration (`std::gpu`)
+
+> **Status:** `std::gpu` is currently an experimental API stub. It returns
+> hardcoded device information and does not allocate device memory or
+> dispatch kernels yet. Figures in this section are design targets, not
+> measured results.
 
 Venta provides bare-metal hardware acceleration through the standard library module [`std::gpu`](library/std/gpu.va). Compute kernels access zero-copy unified memory buffers without Python GIL delays:
 
