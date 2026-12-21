@@ -26,7 +26,7 @@ jobs:
 
     steps:
       - name: Checkout Source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -36,7 +36,7 @@ jobs:
           sudo apt-get install -y gcc gdb build-essential binutils
 
       - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.99.1
 
@@ -93,12 +93,12 @@ jobs:
 
     steps:
       - name: Checkout Source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.99.1
 
@@ -155,7 +155,7 @@ jobs:
 
     steps:
       - name: Checkout Source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -165,7 +165,7 @@ jobs:
           test "$(uname -m)" = "arm64"
 
       - name: Set Up Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.99.1
 
@@ -221,7 +221,7 @@ jobs:
 
       - name: Upload macOS Distribution Artifact
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: vanta-v1.0-RC2-aarch64-apple-darwin
           path: |
@@ -233,10 +233,10 @@ jobs:
 
       - name: Publish macOS Distribution to GitHub Releases
         id: publish-release
-        if: success() && (github.ref == 'refs/heads/perf/runtime-optimization' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-        uses: softprops/action-gh-release@v3
+        if: success() && startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
-          tag_name: v1.0-RC2
+          tag_name: ${{ github.ref_name }}
           files: |
             dist/vanta-v1.0-RC2-aarch64-apple-darwin.tar.gz
             dist/vanta-v1.0-RC2-aarch64-apple-darwin.tar.gz.sha256
