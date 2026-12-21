@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Vanta AArch64 / Apple Silicon native code generation backend.
 //!
 //! Provides pure-Rust machine code emission and Mach-O 64-bit relocatable object

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Target triple and architecture specification model for the Vanta compiler.
 //!
 //! Provides explicit target modeling distinguishing host and target:

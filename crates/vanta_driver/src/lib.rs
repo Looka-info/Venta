@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Vanta compiler pipeline driver and linker orchestrator.
 
 pub mod linker_resolver;

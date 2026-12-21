@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Semantic analysis: Symbol resolution, Type checking, and Borrow checking for Vanta.
 
 pub mod module;
@@ -9,6 +11,14 @@ pub use types::{EnumDef, StructDef, StructField, Type, VariantDef};
 use vanta_diagnostics::{codes, Diagnostic, DiagnosticBag};
 use vanta_parser::ast::*;
 use vanta_source::Span;
+
+/// Allocation-free `s.ends_with(&format!("{prefix}{suffix}"))`.
+fn ends_with_prefixed(s: &str, prefix: &str, suffix: &str) -> bool {
+    s.len() >= prefix.len() + suffix.len()
+        && s.ends_with(suffix)
+        && &s.as_bytes()[s.len() - suffix.len() - prefix.len()..s.len() - suffix.len()]
+            == prefix.as_bytes()
+}
 
 /// A unique ID for a resolved variable symbol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -273,8 +283,8 @@ impl SemanticContext {
                 .iter()
                 .find(|(k, _)| {
                     k.as_str() == trait_name
-                        || k.ends_with(&format!("__{}", trait_name))
-                        || k.ends_with(&format!("::{}", trait_name))
+                        || ends_with_prefixed(k, "__", trait_name)
+                        || ends_with_prefixed(k, "::", trait_name)
                 })
                 .map(|(_, v)| v)
         });
@@ -1684,13 +1694,13 @@ impl SemanticContext {
         } else if let Some((canon, _)) = self
             .structs
             .iter()
-            .find(|(k, _)| k.ends_with(&format!("__{}", name_or_path)))
+            .find(|(k, _)| ends_with_prefixed(k, "__", name_or_path))
         {
             Some(canon.clone())
         } else if let Some((canon, _)) = self
             .generic_structs
             .iter()
-            .find(|(k, _)| k.ends_with(&format!("__{}", name_or_path)))
+            .find(|(k, _)| ends_with_prefixed(k, "__", name_or_path))
         {
             Some(canon.clone())
         } else {
@@ -1768,13 +1778,13 @@ impl SemanticContext {
         } else if let Some((canon, _)) = self
             .enums
             .iter()
-            .find(|(k, _)| k.ends_with(&format!("__{}", name_or_path)))
+            .find(|(k, _)| ends_with_prefixed(k, "__", name_or_path))
         {
             Some(canon.clone())
         } else if let Some((canon, _)) = self
             .generic_enums
             .iter()
-            .find(|(k, _)| k.ends_with(&format!("__{}", name_or_path)))
+            .find(|(k, _)| ends_with_prefixed(k, "__", name_or_path))
         {
             Some(canon.clone())
         } else {
@@ -1966,8 +1976,8 @@ impl SemanticContext {
                     .iter()
                     .find(|(k, _)| {
                         k.as_str() == name
-                            || k.ends_with(&format!("__{}", name))
-                            || k.ends_with(&format!("::{}", name))
+                            || ends_with_prefixed(k, "__", name)
+                            || ends_with_prefixed(k, "::", name)
                     })
                     .map(|(_, v)| v.clone())
             })?;
@@ -2069,8 +2079,8 @@ impl SemanticContext {
                     .iter()
                     .find(|(k, _)| {
                         k.as_str() == name
-                            || k.ends_with(&format!("__{}", name))
-                            || k.ends_with(&format!("::{}", name))
+                            || ends_with_prefixed(k, "__", name)
+                            || ends_with_prefixed(k, "::", name)
                     })
                     .map(|(_, v)| v.clone())
             })?;
@@ -2256,8 +2266,8 @@ impl SemanticContext {
                         self.generic_structs
                             .keys()
                             .find(|k| {
-                                k.ends_with(&format!("__{}", name))
-                                    || k.ends_with(&format!("::{}", name))
+                                ends_with_prefixed(k, "__", name)
+                                    || ends_with_prefixed(k, "::", name)
                             })
                             .cloned()
                     })
@@ -2265,8 +2275,8 @@ impl SemanticContext {
                         self.generic_enums
                             .keys()
                             .find(|k| {
-                                k.ends_with(&format!("__{}", name))
-                                    || k.ends_with(&format!("::{}", name))
+                                ends_with_prefixed(k, "__", name)
+                                    || ends_with_prefixed(k, "::", name)
                             })
                             .cloned()
                     })
@@ -5297,8 +5307,8 @@ impl SemanticAnalyzer {
                         .iter()
                         .find(|((trait_canon, target_canon), _)| {
                             (target_canon == &target_name
-                                || target_canon.ends_with(&format!("::{}", target_name))
-                                || target_name.ends_with(&format!("::{}", target_canon)))
+                                || ends_with_prefixed(target_canon, "::", &target_name)
+                                || ends_with_prefixed(&target_name, "::", target_canon))
                                 && (trait_canon == "Iterator"
                                     || trait_canon.ends_with("::Iterator")
                                     || trait_canon == "std__iter__Iterator")
@@ -6020,7 +6030,7 @@ impl SemanticAnalyzer {
                     if resolved_e != actual_enum_name
                         && e_name.name != actual_enum_name
                         && e_name.name != base_name
-                        && !actual_enum_name.ends_with(&format!("__{}", e_name.name))
+                        && !ends_with_prefixed(&actual_enum_name, "__", &e_name.name)
                         && !actual_enum_name.starts_with(&format!("{resolved_e}__"))
                         && !actual_enum_name.contains(&format!("__{}__", e_name.name))
                         && !actual_enum_name.starts_with(&format!("{}__", e_name.name))
@@ -7944,8 +7954,8 @@ impl SemanticAnalyzer {
                                 .iter()
                                 .find(|(k, _)| {
                                     k.as_str() == trait_name
-                                        || k.ends_with(&format!("__{}", trait_name))
-                                        || k.ends_with(&format!("::{}", trait_name))
+                                        || ends_with_prefixed(k, "__", trait_name)
+                                        || ends_with_prefixed(k, "::", trait_name)
                                 })
                                 .map(|(_, v)| v)
                         })

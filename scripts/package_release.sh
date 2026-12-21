@@ -190,6 +190,17 @@ elif [ "${TARGET}" = "aarch64-apple-darwin" ]; then
     fi
 fi
 
+# Checksum sidecars for standalone binaries too, not only the archive.
+for standalone in "${DIST_DIR}"/vanta-* "${DIST_DIR}"/vantac-* "${DIST_DIR}"/ventanext-gen-*; do
+    [ -f "${standalone}" ] || continue
+    case "${standalone}" in *.sha256|*.tar.gz) continue;; esac
+    if command -v sha256sum >/dev/null 2>&1; then
+        (cd "${DIST_DIR}" && sha256sum "$(basename "${standalone}")" > "$(basename "${standalone}").sha256")
+    else
+        (cd "${DIST_DIR}" && shasum -a 256 "$(basename "${standalone}")" > "$(basename "${standalone}").sha256")
+    fi
+done
+
 echo "=== Release package successfully created ==="
 echo "Tarball:  ${TARBALL}"
 echo "Checksum: ${DIST_DIR}/${PKG_NAME}.tar.gz.sha256"

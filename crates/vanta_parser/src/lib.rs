@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Recursive descent and precedence climbing parser for Vanta.
 
 pub mod ast;

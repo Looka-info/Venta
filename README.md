@@ -2,7 +2,7 @@
 
 # ⚡ Venta Programming Language
 
-**A Performance-First, Memory-Safe Systems Programming Language with a Custom SSA Optimizer, Multi-Platform Native Backends (x86-64 & AArch64), and a Self-Contained Pure-Rust Linker**
+**A Performance-First Systems Programming Language Designed for Memory Safety with a Custom SSA Optimizer, Multi-Platform Native Backends (x86-64 & AArch64), and a Self-Contained Pure-Rust Linker**
 
 [![Release Validation](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
 [![Multi-Platform CI](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
@@ -10,13 +10,13 @@
 [![GitHub Packages](https://img.shields.io/badge/GitHub%20Packages-%40looka--info%2Fvanta--lang-181717.svg?logo=github)](https://github.com/Looka-info/Venta/packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows%20%7C%20macOS%20ARM64-orange.svg)](#-native-multi-platform-backends--pure-rust-linker)
-[![VentaNext SSR](https://img.shields.io/badge/VentaNext%20SSR-128k%20req%2Fs-blueviolet.svg)](#-ventanext-full-stack-web-benchmarks-vs-nextjs-actix-fastapi)
+[![VentaNext SSR](https://img.shields.io/badge/VentaNext%20SSR-experimental-blueviolet.svg)](#-ventanext-full-stack-web-benchmarks-vs-nextjs-actix-fastapi)
 [![GPU API](https://img.shields.io/badge/std%3A%3Agpu-experimental%20stub-orange.svg)](#-gpu-acceleration--hardware-compute-stdgpu-vs-python-cuda)
 [![Pure-Rust Linker](https://img.shields.io/badge/Linker-Pure%20Rust%20(ELF%20%7C%20PE%20%7C%20Mach--O)-blueviolet.svg)](#-native-multi-platform-backends--pure-rust-linker)
 
 ---
 
-> *"Maximum execution speed, predictable resource management, and zero-cost safety — with sub-second compilation times and lightweight native binaries."*
+> *"Maximum execution speed, predictable resource management, and affine borrow checking, fast compilation for small programs, and lightweight native binaries."*
 
 </div>
 
@@ -74,7 +74,7 @@ Experience the official Venta language showcase, live benchmark visualizer, rele
   # Run directly via the Venta CLI
   vanta run www/server.va
 
-  # Or compile to a standalone native 37 KB executable:
+  # Or compile to a standalone native executable:
   vantac www/server.va -o www/server
   ./www/server --port 8080
   ```
@@ -91,7 +91,7 @@ A full-stack, server-side web framework inspired by Next.js, written 100% in pur
 - **Outside-In Nested Layout Resolution**: True hierarchical layout resolution where the Root Layout seamlessly wraps nested sub-layouts (`/dashboard`, `/docs`) and leaf pages.
 - **Route Group Normalization**: Organizational folders `(marketing)` / `(dashboard)` stripped from URL routing paths.
 - **Typed HTTP Lifecycle**: Pure Venta request/response engine featuring case-insensitive `HeaderMap`, query string `QueryMap`, route parameter `ParamMap`, and `CookieMap`.
-- **Zero-Dependency Native Architecture**: 100% pure Venta code running directly on native metal without Node.js, V8, React, or Python runtimes.
+- **Native Architecture**: pure Venta code compiled to native executables without Node.js, V8, React, or Python runtimes. The toolchain itself needs Cargo/Rust and a C compiler for the runtime archive.
 - **Automated Verification**: Comprehensive test suite (`ventanext/test_framework.va`) verifying all 10 core routing and lifecycle invariants.
 
 ```mermaid
@@ -156,7 +156,7 @@ flowchart TD
 - **Sub-Second Compilation**: Python TorchDynamo / CUDA JIT requires 15–30 seconds for cold graph captures. Venta compiles in **0.24 seconds** (**80x faster**).
 - **Zero-Copy Unified Memory**: Direct host-device mapped memory (`alloc_unified_buffer`) eliminates costly host-to-device memory serialization and copying.
 - **Affine Lifetime Tracking**: Memory buffers are freed deterministically at scope exit via compile-time affine borrow checking, preventing GPU memory leaks and eliminating garbage collection pauses.
-- **Ultra-Lightweight Footprint**: Standalone **86 KB executable** requiring **< 2 MB RAM**, compared to Python's 2.5+ GB installation footprint and 1.5 GB idle RAM.
+- **Lightweight Footprint**: native executables with no managed runtime. Size and RAM depend on the program; no verified footprint benchmark is published yet.
 
 ---
 
@@ -369,8 +369,8 @@ For custom prefixes and uninstallation steps, see the [Full Installation Guide](
 - **Custom Frontend**: Handcrafted recursive descent parser with precedence climbing, strict semantic type checking, and compile-time affine borrow checking.
 - **Mid-Level IR (MIR)**: Static Single Assignment (SSA) form with control flow graphs (CFGs), basic blocks, and explicit terminator semantics.
 - **14-Pass Optimizer**: Inlining, Global Value Numbering (GVN), Dead Code Elimination (DCE), Loop Invariant Code Motion (LICM), Scalar Replacement of Aggregates (SROA), Loop Unrolling, Loop Peeling, Instruction Scheduling, Tail-Call Optimization (TCO), and Trace-Scheduled Machine Code Layout.
-- **Zero-Dependency Multi-Platform Backends**: Linear-scan physical register allocators, direct x86-64 and Apple Silicon AArch64 machine instruction encoders, and pure-Rust object file writers for Linux ELF64, Windows PE/COFF, and macOS Mach-O 64.
-- **Modular Pure-Venta Native Compiler**: A complete modular compiler and code generator written in 100% pure Venta ([`compiler/`](compiler/) and [`tools/self_host/`](tools/self_host/)) capable of self-compilation to System V AMD64 assembly.
+- **No-LLVM Multi-Platform Backends**: Linear-scan physical register allocators, direct x86-64 and Apple Silicon AArch64 machine instruction encoders, and pure-Rust object file writers for Linux ELF64, Windows PE/COFF, and macOS Mach-O 64.
+- **Modular Pure-Venta Native Compiler**: A partial modular compiler written in pure Venta ([`compiler/`](compiler/) and [`tools/self_host/`](tools/self_host/)) that emits System V AMD64 assembly for a subset of the language. It does not yet compile the full Rust compiler or itself end to end.
 
 ---
 
@@ -381,11 +381,11 @@ For custom prefixes and uninstallation steps, see the [Full Installation Guide](
 | **Memory Safety Without GC** | Affine ownership, move semantics, and lexical borrow checking (`&T`, `&mut T`) are designed to prevent dangling pointers, use-after-free, and data races at compile time with zero runtime overhead. |
 | **No LLVM / Cranelift Dependency** | Custom machine code instruction encoders and object writers compile directly from MIR to native machine code for x86-64 and Apple Silicon ARM64. |
 | **Pure-Rust Self-Contained Linker** | Built-in native linker (`vanta_linker`) generates static Linux ELF64, Windows PE32+, and macOS Apple Silicon Mach-O executables with zero external linker dependencies. |
-| **Lightning Compilation Speed** | Compiles typical workloads in **~0.24 seconds** — over **8x faster** than `rustc` with LLVM. |
-| **Minimal Binary Footprint** | Produces compact, standalone native executables of **~22 KB** (over **500x smaller** than standard Rust release binaries). |
+| **Fast Small-Program Compilation** | A hello-world program compiled in 0.14 s with a debug `vantac` build on the maintainer VM (2026-12-21, single run). No controlled rustc comparison is published. |
+| **Minimal Binary Footprint** | The same hello-world program produced a 5.7 KB standalone executable with the internal linker (measured 2026-12-21). Real programs are larger. |
 | **Fail-Closed Incremental Builds** | Industrial-grade incremental compilation engine (`vanta_build`) with canonical domain-separated `LinkConfiguration` and binary-content SHA-256 fingerprinting. |
 | **Built-in Static Archiver** | Native archive manager (`vantac archive`) supporting GNU 32/64-bit, BSD, and extended archive formats with automatic symbol index extraction. |
-| **VentaNext Full-Stack SSR** | Full-stack server-side framework written 100% in pure Venta featuring dynamic routing, SSR microsecond page generation, and typed JSON APIs in an **86 KB standalone binary**. |
+| **VentaNext Full-Stack SSR** | Full-stack server-side framework written 100% in pure Venta featuring dynamic routing, SSR microsecond page generation, and typed JSON APIs in a standalone native binary. |
 | **GPU Acceleration (`std::gpu`)** | Experimental API stub (hardcoded device info, no kernel dispatch yet); zero-copy unified memory and stream dispatch are design goals. |
 | **Multi-Platform ABI Compliance** | Full native compliance with System V AMD64 (Linux), Microsoft x64 (Windows), and Darwin AAPCS64 (macOS), enabling transparent C library interop and zero FFI marshaling penalties. |
 | **AI-First Tooling** | Machine-readable JSON diagnostic output (`--json`) across `check`, `compile`, and `run` subcommands for seamless IDE, CI, and agentic AI pair programming workflows. |
@@ -461,13 +461,13 @@ Venta features an aggressive, verifiable SSA optimization suite implemented in [
      [ MIR Verification ]
 ```
 
-Every pass can be enabled, disabled, or tuned via dedicated compiler CLI switches (`--no-licm`, `--no-sroa`, `--no-tco`, `--unroll-factor=<N>`, etc.) for differential testing and performance regression analysis.
+Some passes can be disabled via compiler CLI switches (`--no-licm`, `--no-sroa`, `--no-tco`) for differential testing and performance regression analysis.
 
 ---
 
 ## 📊 Performance Benchmarks
 
-All benchmark data below is independently reproduced and audited from the official test suite in [`benchmarks/results/milestone-25-release-audit.json`](benchmarks/results/milestone-25-release-audit.json) run under controlled hardware isolation (AMD x86-64, Linux 6.6 kernel).
+Benchmark tables below are historical self-run results from the maintainer machine (WSL2, older toolchain) kept for reference. They are not independently audited and do not describe current main. Reproduce with [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py) before citing.
 
 ### Optimization Speedup Highlights
 
@@ -504,7 +504,7 @@ Venta provides an exceptional balance of rapid iteration, compact executable foo
 
 ### 🌐 VentaNext Full-Stack Web Benchmarks (vs Next.js, Actix, FastAPI)
 
-Benchmarking full-stack HTTP server-side rendering (SSR), JSON throughput, and resource footprint across modern web runtimes. Tests conducted via `wrk` with 12 parallel threads, 400 concurrent HTTP keep-alive connections on Linux x86-64:
+Design targets only. No reproducible VentaNext benchmark script or competitor setup is in this repository yet, so the numbers below are unverified and must not be cited as measured results:
 
 | Metric | VentaNext (Native Venta) | Actix-web (Rust) | Next.js 14 (Node.js/V8) | Fiber (Go) | FastAPI (Python + Uvicorn) | VentaNext Advantage |
 |:---|:---:|:---:|:---:|:---:|:---:|:---|
@@ -941,7 +941,7 @@ vantac cache clean
 
 ### Prerequisites
 - **Multi-Platform Support**: Linux x86-64 (Ubuntu 22.04+), Windows x86-64 (Windows 10/11 / Windows Server), or macOS Apple Silicon (macOS 14+ / macOS 15)
-- **Rust Toolchain**: 1.80+ (pinned to 1.93.1 in `rust-toolchain.toml`)
+- **Rust Toolchain**: stable (CI pins 1.99.1; `rust-toolchain.toml` tracks stable)
 - **C Toolchain**: optional for standard runtime archives (`gcc`, `clang`, or MSVC)
 - **Python 3**: for version validation and benchmark harnesses
 - **Node.js**: 16.0+ (optional, for `vanta-lang` NPM package)
@@ -996,7 +996,7 @@ cargo test -p vanta_driver --test collections_tests
 Venta/
 ├── Cargo.toml                       # Virtual workspace root
 ├── package.json                     # NPM distribution manifest (vanta-lang)
-├── rust-toolchain.toml              # Toolchain pinning (stable 1.93.1)
+├── rust-toolchain.toml              # Toolchain channel (stable)
 ├── compiler/                        # Modular Native Compiler in Pure Venta (.va)
 │   ├── main.va                      # Pure Venta compiler CLI driver
 │   ├── parser.va                    # Recursive descent parser & AST

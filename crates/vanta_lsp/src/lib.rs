@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Venta Language Server Protocol (LSP) implementation.
 
 pub mod analysis;

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Source management and text position tracking for the Vanta compiler.
 
 use std::sync::Arc;

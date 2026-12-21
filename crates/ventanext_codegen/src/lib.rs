@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // ============================================================================
 // ⚡ VentaNext Framework — Build-Time Route Discovery & Code Generator
 // Stage 1 Host-Side Generator: Scans app/ directory, parses route segments,
@@ -14,6 +16,14 @@ use vanta_lexer::{Lexer, TokenKind};
 use vanta_parser::ast::{Item, PrimType, TypeExpr, TypeExprKind};
 use vanta_parser::Parser;
 use vanta_source::{FileId, SourceFile};
+
+/// Allocation-free `s.ends_with(&format!("{prefix}{suffix}"))`.
+fn ends_with_prefixed(s: &str, prefix: &str, suffix: &str) -> bool {
+    s.len() >= prefix.len() + suffix.len()
+        && s.ends_with(suffix)
+        && &s.as_bytes()[s.len() - suffix.len() - prefix.len()..s.len() - suffix.len()]
+            == prefix.as_bytes()
+}
 
 pub mod template_registry;
 pub use template_registry::*;
@@ -1404,7 +1414,7 @@ pub fn validate_page_route_handlers(
                     match &inner.kind {
                         TypeExprKind::Named(name) => expected_names
                             .iter()
-                            .any(|exp| name == *exp || name.ends_with(&format!("::{}", exp))),
+                            .any(|exp| name == *exp || ends_with_prefixed(name, "::", exp)),
                         _ => false,
                     }
                 }

@@ -6,6 +6,14 @@ use vanta_parser::ast::*;
 use vanta_sema::{ModuleId, ModuleNode, ModuleTree, SemanticContext, Type};
 use vanta_source::Span;
 
+/// Allocation-free `s.ends_with(&format!("{prefix}{suffix}"))`.
+fn ends_with_prefixed(s: &str, prefix: &str, suffix: &str) -> bool {
+    s.len() >= prefix.len() + suffix.len()
+        && s.ends_with(suffix)
+        && &s.as_bytes()[s.len() - suffix.len() - prefix.len()..s.len() - suffix.len()]
+            == prefix.as_bytes()
+}
+
 #[derive(Clone, Debug)]
 pub struct DropCandidate {
     pub slot: SlotId,
@@ -1751,8 +1759,8 @@ impl<'a> MirLowerer<'a> {
             .iter()
             .find(|((t_canon, tgt), _)| {
                 (tgt == &target_name
-                    || tgt.ends_with(&format!("::{}", target_name))
-                    || target_name.ends_with(&format!("::{}", tgt)))
+                    || ends_with_prefixed(tgt, "::", &target_name)
+                    || ends_with_prefixed(&target_name, "::", tgt))
                     && (t_canon == "Iterator"
                         || t_canon.ends_with("::Iterator")
                         || t_canon == "std__iter__Iterator")
@@ -1771,8 +1779,8 @@ impl<'a> MirLowerer<'a> {
                     .iter()
                     .find(|((tgt, trt, m), _)| {
                         (tgt == &target_name
-                            || tgt.ends_with(&format!("::{}", target_name))
-                            || target_name.ends_with(&format!("::{}", tgt)))
+                            || ends_with_prefixed(tgt, "::", &target_name)
+                            || ends_with_prefixed(&target_name, "::", tgt))
                             && (trt == "Iterator"
                                 || trt.ends_with("::Iterator")
                                 || trt == "std__iter__Iterator")
@@ -3357,7 +3365,7 @@ impl<'a> MirLowerer<'a> {
                             self.sema
                                 .traits
                                 .iter()
-                                .find(|(k, _)| k.ends_with(&format!("::{}", trait_name)))
+                                .find(|(k, _)| ends_with_prefixed(k, "::", trait_name))
                                 .map(|(_, v)| v)
                         })
                         .unwrap_or_else(|| panic!("Trait '{}' not found", trait_name))
@@ -3524,7 +3532,7 @@ impl<'a> MirLowerer<'a> {
                     self.sema
                         .traits
                         .iter()
-                        .find(|(k, _)| k.ends_with(&format!("::{}", trait_name)))
+                        .find(|(k, _)| ends_with_prefixed(k, "::", trait_name))
                         .map(|(_, v)| v)
                 })
                 .cloned();

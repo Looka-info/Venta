@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Rich diagnostic reporting with labeled source spans and machine-actionable JSON output.
 
 pub mod codes {

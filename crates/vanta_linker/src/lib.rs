@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! # Venta Pure-Rust Self-Contained Native Linker & Static Archive Suite
 //!
 //! Provides multi-object linking, static archive creation and inspection, symbol resolution,

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Custom x86-64 native code generator, ELF64, and COFF object writers for Vanta.
 
 pub mod abi;
