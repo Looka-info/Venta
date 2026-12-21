@@ -4,8 +4,10 @@
 
 **A Performance-First Systems Programming Language Designed for Memory Safety with a Custom SSA Optimizer, Multi-Platform Native Backends (x86-64 & AArch64), and a Self-Contained Pure-Rust Linker**
 
-[![Release Validation](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
-[![Multi-Platform CI](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
+[![Native Multi-Platform CI](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml)
+[![Release Validation](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml)
+[![Windows Packaging](https://github.com/Looka-info/Venta/actions/workflows/windows-package.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/windows-package.yml)
+[![Deploy Pages](https://github.com/Looka-info/Venta/actions/workflows/deploy-pages.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/deploy-pages.yml)
 [![Release Candidate](https://img.shields.io/badge/Release-v1.0--RC2-blue.svg)](https://github.com/Looka-info/Venta/releases)
 [![GitHub Packages](https://img.shields.io/badge/GitHub%20Packages-%40looka--info%2Fvanta--lang-181717.svg?logo=github)](https://github.com/Looka-info/Venta/packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
