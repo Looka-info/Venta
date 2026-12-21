@@ -33,7 +33,7 @@ jobs:
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc build-essential
+          sudo apt-get install -y gcc build-essential libsqlite3-dev libcurl4-openssl-dev
 
       - name: Set Up Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
