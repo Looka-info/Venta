@@ -14,6 +14,15 @@
 [![GPU API](https://img.shields.io/badge/std%3A%3Agpu-experimental%20stub-orange.svg)](#-gpu-acceleration--hardware-compute-stdgpu-vs-python-cuda)
 [![Pure-Rust Linker](https://img.shields.io/badge/Linker-Pure%20Rust%20(ELF%20%7C%20PE%20%7C%20Mach--O)-blueviolet.svg)](#-native-multi-platform-backends--pure-rust-linker)
 
+[![Rust](https://img.shields.io/badge/Rust-stable-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Tests](https://img.shields.io/badge/tests-passing-000000?style=flat-square)](https://github.com/Looka-info/Venta/actions)
+[![Stars](https://img.shields.io/github/stars/Looka-info/Venta?style=flat-square&color=000000&labelColor=ffffff&logo=github&logoColor=black)](https://github.com/Looka-info/Venta/stargazers)
+[![Forks](https://img.shields.io/github/forks/Looka-info/Venta?style=flat-square&color=000000&labelColor=ffffff&logo=github&logoColor=black)](https://github.com/Looka-info/Venta/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Looka-info/Venta?style=flat-square&color=000000&labelColor=ffffff)](https://github.com/Looka-info/Venta/commits/main)
+[![Repo Size](https://img.shields.io/github/repo-size/Looka-info/Venta?style=flat-square&color=000000&labelColor=ffffff)](https://github.com/Looka-info/Venta)
+[![Top Language](https://img.shields.io/github/languages/top/Looka-info/Venta?style=flat-square&color=000000&labelColor=ffffff)](https://github.com/Looka-info/Venta)
+[![Open Issues](https://img.shields.io/github/issues/Looka-info/Venta?style=flat-square&color=000000&labelColor=ffffff)](https://github.com/Looka-info/Venta/issues)
+
 ---
 
 > *"Maximum execution speed, predictable resource management, and affine borrow checking, fast compilation for small programs, and lightweight native binaries."*
