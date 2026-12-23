@@ -4,10 +4,8 @@
 
 **A Performance-First Systems Programming Language Designed for Memory Safety with a Custom SSA Optimizer, Multi-Platform Native Backends (x86-64 & AArch64), and a Self-Contained Pure-Rust Linker**
 
-[![Native Multi-Platform CI](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml)
-[![Release Validation](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml)
-[![Windows Packaging](https://github.com/Looka-info/Venta/actions/workflows/windows-package.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/windows-package.yml)
-[![Deploy Pages](https://github.com/Looka-info/Venta/actions/workflows/deploy-pages.yml/badge.svg?branch=main)](https://github.com/Looka-info/Venta/actions/workflows/deploy-pages.yml)
+[![Release Validation](https://github.com/Looka-info/Venta/actions/workflows/release-validation.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
+[![Multi-Platform CI](https://github.com/Looka-info/Venta/actions/workflows/native-platform-ci.yml/badge.svg)](https://github.com/Looka-info/Venta/actions)
 [![Release Candidate](https://img.shields.io/badge/Release-v1.0--RC2-blue.svg)](https://github.com/Looka-info/Venta/releases)
 [![GitHub Packages](https://img.shields.io/badge/GitHub%20Packages-%40looka--info%2Fvanta--lang-181717.svg?logo=github)](https://github.com/Looka-info/Venta/packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -63,6 +61,29 @@
 - [📄 License](#license)
 
 ---
+
+---
+
+## Results at a glance
+
+Compiler performance pass measured check times at -O1 on large inputs. Full method in [`benchmarks/compile_scaling.py`](benchmarks/compile_scaling.py).
+
+![Compiler check time before and after](docs/assets/compile-time.svg)
+
+![Optimization speedup highlights, historical self-run](docs/assets/optimization-speedup.svg)
+
+```mermaid
+flowchart LR
+    SRC["Venta source .va"] --> LEX["Lexer"]
+    LEX --> PARSE["Parser"]
+    PARSE --> SEMA["Type and borrow checking"]
+    SEMA --> MIR["SSA MIR and optimizer"]
+    MIR --> CODEGEN["x86-64 and AArch64 codegen"]
+    CODEGEN --> LINK["Pure-Rust linker"]
+    LINK --> BIN["Native executable"]
+```
+
+Key docs: [language spec](docs/language-spec.md), [installation](docs/installation.md), [benchmark methodology](docs/benchmark-methodology.md), [backend design](docs/backend-design.md), [contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md).
 
 ---
 

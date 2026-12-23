@@ -59,11 +59,36 @@ impl Mem2Reg {
         let mut block_phis: HashMap<BlockId, Vec<(SlotId, ValueId, Type)>> = HashMap::new();
         let param_slots: HashSet<SlotId> = func.params.iter().map(|(s, _)| *s).collect();
 
+        let slot_by_id: HashMap<SlotId, &LocalSlot> =
+            func.slots.iter().map(|s| (s.id, s)).collect();
+        // One pass over instructions for all slots. Scanning the whole
+        // function per slot made promotion O(slots * instructions).
+        let reachable_set: HashSet<BlockId> = reachable_blocks.iter().copied().collect();
+        let mut store_blocks: HashMap<SlotId, Vec<BlockId>> = HashMap::new();
+        for block in &func.blocks {
+            if !reachable_set.contains(&block.id) {
+                continue;
+            }
+            for inst in &block.instructions {
+                if let Instruction::Store { slot, .. } = inst {
+                    let blocks = store_blocks.entry(*slot).or_default();
+                    if blocks.last() != Some(&block.id) && !blocks.contains(&block.id) {
+                        blocks.push(block.id);
+                    }
+                }
+            }
+        }
+
         for &slot_id in &eligible_slots {
-            let slot = func.slots.iter().find(|s| s.id == slot_id).unwrap();
+            let slot = slot_by_id[&slot_id];
             let is_param = param_slots.contains(&slot_id);
-            let def_blocks =
-                Self::find_store_blocks(func, slot_id, &reachable_blocks, is_param, entry_block);
+            let mut def_blocks = store_blocks.get(&slot_id).cloned().unwrap_or_default();
+            if is_param
+                && reachable_set.contains(&entry_block)
+                && !def_blocks.contains(&entry_block)
+            {
+                def_blocks.insert(0, entry_block);
+            }
             let idf_blocks = Self::compute_idf(&def_blocks, &df);
 
             let mut phi_map = HashMap::new();
@@ -112,8 +137,9 @@ impl Mem2Reg {
             .iter()
             .position(|b| b.id == entry_block)
             .unwrap();
+        let mut entry_insts: Vec<Instruction> = Vec::new();
         for &slot_id in &eligible_slots {
-            let slot = func.slots.iter().find(|s| s.id == slot_id).unwrap();
+            let slot = slot_by_id[&slot_id];
             if param_slots.contains(&slot_id) {
                 // Seed entry definition from the actual incoming parameter value
                 let param_init = ValueId(next_val_id);
@@ -123,7 +149,7 @@ impl Mem2Reg {
                     slot: slot_id,
                     ty: slot.ty.clone(),
                 };
-                func.blocks[entry_idx].instructions.insert(0, param_load);
+                entry_insts.push(param_load);
                 param_init_loads.insert(param_init);
                 reaching_defs.insert(slot_id, vec![param_init]);
             } else {
@@ -140,10 +166,16 @@ impl Mem2Reg {
                         ty: slot.ty.clone(),
                     },
                 };
-                func.blocks[entry_idx].instructions.insert(0, default_inst);
+                entry_insts.push(default_inst);
                 reaching_defs.insert(slot_id, vec![default_val]);
             }
         }
+
+        // One splice instead of insert(0) per slot, which shifted the
+        // whole entry block for every promoted slot.
+        func.blocks[entry_idx]
+            .instructions
+            .splice(0..0, entry_insts);
 
         Self::rename_in_dom_tree(
             entry_block,
@@ -422,38 +454,6 @@ impl Mem2Reg {
         split_count
     }
 
-    /// Finds all basic blocks that define or store to `slot_id`.
-    fn find_store_blocks(
-        func: &MirFunction,
-        slot_id: SlotId,
-        reachable: &[BlockId],
-        is_param: bool,
-        entry_block: BlockId,
-    ) -> Vec<BlockId> {
-        let reachable_set: HashSet<BlockId> = reachable.iter().copied().collect();
-        let mut def_blocks = Vec::new();
-
-        if is_param && reachable_set.contains(&entry_block) {
-            def_blocks.push(entry_block);
-        }
-
-        for block in &func.blocks {
-            if !reachable_set.contains(&block.id) {
-                continue;
-            }
-            for inst in &block.instructions {
-                if let Instruction::Store { slot, .. } = inst {
-                    if *slot == slot_id && !def_blocks.contains(&block.id) {
-                        def_blocks.push(block.id);
-                        break;
-                    }
-                }
-            }
-        }
-
-        def_blocks
-    }
-
     /// Computes Iterated Dominance Frontier (IDF) for a set of defining blocks.
     fn compute_idf(
         def_blocks: &[BlockId],
@@ -494,13 +494,31 @@ impl Mem2Reg {
         stats: &mut Mem2RegStats,
     ) {
         let mut pushed_counts: HashMap<SlotId, usize> = HashMap::new();
+        let eligible_set: HashSet<SlotId> = eligible_slots.iter().copied().collect();
 
-        // 1. Process Phis in curr_block: push phi dest onto reaching definition stack
-        for &slot_id in eligible_slots {
-            if let Some(phi_map) = slot_phi_defs.get(&slot_id) {
-                if let Some(&phi_dest) = phi_map.get(&curr_block) {
-                    reaching_defs.get_mut(&slot_id).unwrap().push(phi_dest);
-                    *pushed_counts.entry(slot_id).or_default() += 1;
+        // 1. Process Phis in curr_block: push phi dest onto reaching definition stack.
+        // Phi instructions sit at the head of the block; recover their
+        // slots from slot_phi_defs entries for this block only via the
+        // block's own phi dests.
+        let block_idx_pre = func.blocks.iter().position(|b| b.id == curr_block).unwrap();
+        let phi_dests: Vec<ValueId> = func.blocks[block_idx_pre]
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst {
+                Instruction::Phi { dest, .. } => Some(*dest),
+                _ => None,
+            })
+            .collect();
+        if !phi_dests.is_empty() {
+            let phi_dest_set: HashSet<ValueId> = phi_dests.iter().copied().collect();
+            for &slot_id in eligible_slots {
+                if let Some(phi_map) = slot_phi_defs.get(&slot_id) {
+                    if let Some(&phi_dest) = phi_map.get(&curr_block) {
+                        if phi_dest_set.contains(&phi_dest) {
+                            reaching_defs.get_mut(&slot_id).unwrap().push(phi_dest);
+                            *pushed_counts.entry(slot_id).or_default() += 1;
+                        }
+                    }
                 }
             }
         }
@@ -510,7 +528,7 @@ impl Mem2Reg {
         for inst_idx in 0..func.blocks[block_idx].instructions.len() {
             let inst = &func.blocks[block_idx].instructions[inst_idx];
             match inst {
-                Instruction::Store { slot, val } if eligible_slots.contains(slot) => {
+                Instruction::Store { slot, val } if eligible_set.contains(slot) => {
                     let reaching_val = val_subst.get(val).copied().unwrap_or(*val);
                     reaching_defs.get_mut(slot).unwrap().push(reaching_val);
                     *pushed_counts.entry(*slot).or_default() += 1;
@@ -521,7 +539,7 @@ impl Mem2Reg {
                         .insert((curr_block, inst_idx));
                     stats.eliminated_stores += 1;
                 }
-                Instruction::Load { dest, slot, .. } if eligible_slots.contains(slot) => {
+                Instruction::Load { dest, slot, .. } if eligible_set.contains(slot) => {
                     if param_init_loads.contains(dest) {
                         continue;
                     }
@@ -613,6 +631,31 @@ impl Mem2Reg {
             }
         }
 
+        // Every use position per value, built once. Checking each
+        // promoted load by scanning all instructions was O(loads *
+        // instructions).
+        let mut use_positions: HashMap<ValueId, Vec<(BlockId, usize)>> = HashMap::new();
+        for block in &func.blocks {
+            for (idx, inst) in block.instructions.iter().enumerate() {
+                for u in inst.uses() {
+                    use_positions.entry(u).or_default().push((block.id, idx));
+                }
+            }
+            if let Some(term) = &block.terminator {
+                let term_use = match term {
+                    Terminator::CondBranch { cond, .. } => Some(*cond),
+                    Terminator::Return(Some(val)) => Some(*val),
+                    _ => None,
+                };
+                if let Some(u) = term_use {
+                    use_positions
+                        .entry(u)
+                        .or_default()
+                        .push((block.id, block.instructions.len()));
+                }
+            }
+        }
+
         let resolve = |mut v: ValueId| -> ValueId {
             let mut depth = 0;
             while let Some(&next) = val_subst.get(&v) {
@@ -655,42 +698,16 @@ impl Mem2Reg {
                 };
 
                 // Check all uses of load_dest in the function
-                for block in &func.blocks {
-                    if !slot_is_safe {
-                        break;
-                    }
-                    for (use_idx, inst) in block.instructions.iter().enumerate() {
-                        if inst.uses().contains(&load_dest) {
-                            if def_block == block.id {
-                                if def_idx >= use_idx {
-                                    slot_is_safe = false;
-                                    break;
-                                }
-                            } else if !dom_tree.dominates(def_block, block.id) {
+                if let Some(uses) = use_positions.get(&load_dest) {
+                    for &(use_block, use_idx) in uses {
+                        if def_block == use_block {
+                            if def_idx >= use_idx {
                                 slot_is_safe = false;
                                 break;
                             }
-                        }
-                    }
-
-                    if let Some(ref term) = block.terminator {
-                        match term {
-                            Terminator::CondBranch { cond, .. } if *cond == load_dest => {
-                                if def_block != block.id && !dom_tree.dominates(def_block, block.id)
-                                {
-                                    slot_is_safe = false;
-                                    break;
-                                }
-                            }
-                            Terminator::Return(Some(val))
-                                if *val == load_dest
-                                    && def_block != block.id
-                                    && !dom_tree.dominates(def_block, block.id) =>
-                            {
-                                slot_is_safe = false;
-                                break;
-                            }
-                            _ => {}
+                        } else if !dom_tree.dominates(def_block, use_block) {
+                            slot_is_safe = false;
+                            break;
                         }
                     }
                 }

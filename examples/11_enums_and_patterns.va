@@ -3,7 +3,7 @@
 // Demonstrates algebraic sum types, unit variants, payload variants,
 // monomorphized generic Option<T>, and pattern matching.
 
-enum Color {
+enum PaintColor {
     Red,
     Green,
     Blue,
@@ -20,15 +20,15 @@ enum Option<T> {
     None,
 }
 
-fn describe_color(c: Color) {
+fn describe_color(c: PaintColor) {
     match c {
-        Color::Red => {
+        PaintColor::Red => {
             print_str("Color is Red\n");
         },
-        Color::Green => {
+        PaintColor::Green => {
             print_str("Color is Green\n");
         },
-        Color::Blue => {
+        PaintColor::Blue => {
             print_str("Color is Blue\n");
         },
     }
@@ -62,7 +62,7 @@ fn unwrap_or(opt: Option<i64>, default_val: i64) -> i64 {
 pub fn main() -> i64 {
     print_str("--- Vanta Milestone 8: Enums and Patterns ---\n");
 
-    describe_color(Color::Green);
+    describe_color(PaintColor::Green);
 
     let rect: Shape = Shape::Rectangle(10, 5);
     let area: i64 = calculate_area(rect);

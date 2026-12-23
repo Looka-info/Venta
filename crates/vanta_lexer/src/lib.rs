@@ -8,46 +8,40 @@ use vanta_source::{SourceFile, Span};
 
 pub struct Lexer<'a> {
     file: &'a SourceFile,
-    chars: Vec<(usize, char)>,
+    /// Byte offset into `file.src`, always on a char boundary.
+    /// Decoding on demand avoids materializing every char of the
+    /// source as a `(usize, char)` pair (16 bytes per char).
     cursor: usize,
     comments: Vec<Comment>,
 }
 
 impl<'a> Lexer<'a> {
     pub fn new(file: &'a SourceFile) -> Self {
-        let chars: Vec<(usize, char)> = file.src.char_indices().collect();
         Self {
             file,
-            chars,
             cursor: 0,
             comments: Vec::new(),
         }
     }
 
     fn peek_char(&self) -> Option<char> {
-        self.chars.get(self.cursor).map(|&(_, c)| c)
+        self.file.src[self.cursor..].chars().next()
     }
 
     fn peek_char2(&self) -> Option<char> {
-        self.chars.get(self.cursor + 1).map(|&(_, c)| c)
+        let mut it = self.file.src[self.cursor..].chars();
+        it.next()?;
+        it.next()
     }
 
     fn bump(&mut self) -> Option<char> {
-        if self.cursor < self.chars.len() {
-            let c = self.chars[self.cursor].1;
-            self.cursor += 1;
-            Some(c)
-        } else {
-            None
-        }
+        let c = self.peek_char()?;
+        self.cursor += c.len_utf8();
+        Some(c)
     }
 
     fn current_offset(&self) -> usize {
-        if self.cursor < self.chars.len() {
-            self.chars[self.cursor].0
-        } else {
-            self.file.src.len()
-        }
+        self.cursor
     }
 
     fn span(&self, start: usize, end: usize) -> Span {
@@ -85,7 +79,7 @@ impl<'a> Lexer<'a> {
                         self.bump();
                         self.bump();
                         let mut depth = 1;
-                        while depth > 0 && self.cursor < self.chars.len() {
+                        while depth > 0 && self.cursor < self.file.src.len() {
                             if self.peek_char() == Some('*') && self.peek_char2() == Some('/') {
                                 self.bump();
                                 self.bump();
@@ -650,5 +644,35 @@ mod tests {
         assert_eq!(tokens[11].kind, TokenKind::Colon);
         assert_eq!(tokens[12].kind, TokenKind::Ampersand);
         assert_eq!(tokens[13].kind, TokenKind::Lifetime("'a".into()));
+    }
+
+    #[test]
+    fn test_lex_unicode_spans_are_byte_offsets() {
+        // Multi-byte chars before and inside tokens must keep byte-offset
+        // spans exact now that the lexer decodes on demand instead of
+        // pre-collecting (offset, char) pairs.
+        let mut sm = SourceMap::new();
+        let src = "// caf\u{e9} \u{1f600}\nlet caf\u{e9} = \"\u{1f600}\"; 42";
+        let id = sm.add_file("unicode.va".into(), src.into());
+        let file = sm.get_file(id).unwrap();
+        let mut lexer = Lexer::new(&file);
+        let mut diags = DiagnosticBag::new();
+        let tokens = lexer.tokenize(&mut diags);
+
+        assert!(!diags.has_errors());
+        assert_eq!(tokens[0].kind, TokenKind::Let);
+        assert_eq!(tokens[1].kind, TokenKind::Ident("caf\u{e9}".into()));
+        for tok in &tokens {
+            let slice = &src[tok.span.start as usize..tok.span.end as usize];
+            assert!(!slice.is_empty() || tok.kind == TokenKind::Eof);
+        }
+        let int_tok = tokens
+            .iter()
+            .find(|t| t.kind == TokenKind::IntLiteral(42))
+            .unwrap();
+        assert_eq!(
+            &src[int_tok.span.start as usize..int_tok.span.end as usize],
+            "42"
+        );
     }
 }

@@ -114,6 +114,30 @@ impl InstructionScheduler {
                 }
             }
 
+            // Memory dependencies via last-access chains instead of
+            // comparing every pair of instructions, which made
+            // scheduling a block of n instructions O(n^2) (and built
+            // O(n^2) edges between independent memory ops). Each
+            // instruction depends on the most recent conflicting
+            // access; earlier conflicting accesses are already ordered
+            // before that one by the same chains.
+            let mut last_writer_slot: HashMap<SlotId, usize> = HashMap::new();
+            let mut readers_slot: HashMap<SlotId, Vec<usize>> = HashMap::new();
+            let mut last_indirect_writer: Option<usize> = None;
+            let mut indirect_readers: Vec<usize> = Vec::new();
+            let mut slot_readers_any: Vec<usize> = Vec::new();
+            let mut last_barrier: Option<usize> = None;
+            let mut last_trap: Option<usize> = None;
+            // Memory ops not yet ordered before a barrier or indirect
+            // write. A barrier must depend on every one of them, not
+            // just the latest: independent slot stores are not chained
+            // to each other, so depending only on the last would let a
+            // call move before an earlier store. The list is cleared
+            // by each barrier/indirect write, so total edges stay O(n).
+            let mut outstanding_mem: Vec<usize> = Vec::new();
+            let mut slot_writers_outstanding: Vec<usize> = Vec::new();
+            let mut mem_since_trap: Vec<usize> = Vec::new();
+
             for v in 0..n {
                 let mut pred_set = HashSet::new();
 
@@ -126,69 +150,98 @@ impl InstructionScheduler {
                     }
                 }
 
-                // Memory and Side-Effect Dependencies with all preceding instructions u < v
-                for u in 0..v {
-                    if pred_set.contains(&u) {
-                        continue;
-                    }
-
-                    let u_mem = &mem_effects[u];
-                    let v_mem = &mem_effects[v];
-
-                    let mut has_mem_dep = false;
-
-                    // Barrier (Call) constraints: Calls cannot reorder with any memory op or Call
-                    if *u_mem == MemEffect::Barrier {
-                        if *v_mem != MemEffect::None {
-                            has_mem_dep = true;
-                        }
-                    } else if *v_mem == MemEffect::Barrier {
-                        if *u_mem != MemEffect::None {
-                            has_mem_dep = true;
-                        }
-                    } else {
-                        match (u_mem, v_mem) {
-                            (MemEffect::WriteSlot(s1), MemEffect::ReadSlot(s2))
-                            | (MemEffect::ReadSlot(s1), MemEffect::WriteSlot(s2))
-                            | (MemEffect::WriteSlot(s1), MemEffect::WriteSlot(s2)) => {
-                                if s1 == s2 {
-                                    has_mem_dep = true;
-                                }
-                            }
-                            (MemEffect::WriteIndirect, MemEffect::ReadIndirect)
-                            | (MemEffect::ReadIndirect, MemEffect::WriteIndirect)
-                            | (MemEffect::WriteIndirect, MemEffect::WriteIndirect) => {
-                                has_mem_dep = true;
-                            }
-                            (MemEffect::WriteIndirect, MemEffect::ReadSlot(_))
-                            | (MemEffect::WriteIndirect, MemEffect::WriteSlot(_))
-                            | (MemEffect::ReadSlot(_), MemEffect::WriteIndirect)
-                            | (MemEffect::WriteSlot(_), MemEffect::WriteIndirect)
-                            | (MemEffect::WriteSlot(_), MemEffect::ReadIndirect)
-                            | (MemEffect::ReadIndirect, MemEffect::WriteSlot(_)) => {
-                                // Conservative aliasing between stack and indirect memory
-                                has_mem_dep = true;
-                            }
-                            _ => {}
-                        }
-                    }
-
-                    // Trapping constraint: potentially trapping instructions must not reorder across side effects
-                    if can_trap[v] && *u_mem != MemEffect::None {
-                        has_mem_dep = true;
-                    }
-                    if can_trap[u] && *v_mem != MemEffect::None {
-                        has_mem_dep = true;
-                    }
-
-                    if has_mem_dep {
+                let v_mem = &mem_effects[v];
+                let add = |pred_set: &mut HashSet<usize>, u: Option<usize>| {
+                    if let Some(u) = u {
                         pred_set.insert(u);
                     }
+                };
+                match v_mem {
+                    MemEffect::None => {
+                        if can_trap[v] {
+                            pred_set.extend(mem_since_trap.iter().copied());
+                            add(&mut pred_set, last_trap);
+                        }
+                    }
+                    MemEffect::ReadSlot(slot) => {
+                        add(&mut pred_set, last_writer_slot.get(slot).copied());
+                        add(&mut pred_set, last_indirect_writer);
+                        add(&mut pred_set, last_barrier);
+                    }
+                    MemEffect::WriteSlot(slot) => {
+                        add(&mut pred_set, last_writer_slot.get(slot).copied());
+                        if let Some(readers) = readers_slot.get(slot) {
+                            pred_set.extend(readers.iter().copied());
+                        }
+                        add(&mut pred_set, last_indirect_writer);
+                        pred_set.extend(indirect_readers.iter().copied());
+                        add(&mut pred_set, last_barrier);
+                    }
+                    MemEffect::ReadIndirect => {
+                        add(&mut pred_set, last_indirect_writer);
+                        pred_set.extend(slot_writers_outstanding.iter().copied());
+                        add(&mut pred_set, last_barrier);
+                    }
+                    MemEffect::WriteIndirect => {
+                        pred_set.extend(outstanding_mem.iter().copied());
+                        add(&mut pred_set, last_barrier);
+                    }
+                    MemEffect::Barrier => {
+                        pred_set.extend(outstanding_mem.iter().copied());
+                    }
                 }
+                if *v_mem != MemEffect::None {
+                    add(&mut pred_set, last_trap);
+                }
+                pred_set.remove(&v);
 
                 for &u in &pred_set {
                     edges[u].push(v);
                     in_degrees[v] += 1;
+                }
+
+                // Update last-access state.
+                match v_mem {
+                    MemEffect::None => {}
+                    MemEffect::ReadSlot(slot) => {
+                        readers_slot.entry(*slot).or_default().push(v);
+                        slot_readers_any.push(v);
+                    }
+                    MemEffect::WriteSlot(slot) => {
+                        last_writer_slot.insert(*slot, v);
+                        readers_slot.remove(slot);
+                        slot_writers_outstanding.push(v);
+                        indirect_readers.clear();
+                        slot_readers_any.clear();
+                    }
+                    MemEffect::ReadIndirect => {
+                        indirect_readers.push(v);
+                        slot_writers_outstanding.clear();
+                    }
+                    MemEffect::WriteIndirect => {
+                        last_indirect_writer = Some(v);
+                        indirect_readers.clear();
+                        slot_readers_any.clear();
+                        readers_slot.clear();
+                        slot_writers_outstanding.clear();
+                        outstanding_mem.clear();
+                    }
+                    MemEffect::Barrier => {
+                        last_barrier = Some(v);
+                        indirect_readers.clear();
+                        slot_readers_any.clear();
+                        readers_slot.clear();
+                        slot_writers_outstanding.clear();
+                        outstanding_mem.clear();
+                    }
+                }
+                if *v_mem != MemEffect::None {
+                    outstanding_mem.push(v);
+                    mem_since_trap.push(v);
+                }
+                if can_trap[v] {
+                    last_trap = Some(v);
+                    mem_since_trap.clear();
                 }
             }
 
@@ -423,5 +476,131 @@ impl InstructionScheduler {
             Instruction::Call { .. } | Instruction::CallIndirect { .. } => true,
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vanta_sema::Type;
+    use vanta_source::Span;
+
+    fn func_with(instructions: Vec<Instruction>) -> MirFunction {
+        MirFunction {
+            name: "test".into(),
+            params: Vec::new(),
+            ret_type: Type::Unit,
+            slots: Vec::new(),
+            blocks: vec![BasicBlock {
+                id: BlockId(1),
+                name: "entry".into(),
+                instructions,
+                terminator: Some(Terminator::Return(None)),
+            }],
+            span: Span::dummy(),
+            slot_spans: HashMap::new(),
+            val_spans: HashMap::new(),
+            terminator_spans: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn test_scheduler_preserves_same_slot_memory_order() {
+        // Store, load, store, load on one slot must keep relative
+        // order even though independent consts may move around them.
+        let mut insts = Vec::new();
+        for i in 0..50u32 {
+            insts.push(Instruction::ConstInt {
+                dest: ValueId(100 + i),
+                val: i as i64,
+                ty: Type::I64,
+            });
+            insts.push(Instruction::Store {
+                slot: SlotId(1),
+                val: ValueId(100 + i),
+            });
+            insts.push(Instruction::Load {
+                dest: ValueId(200 + i),
+                slot: SlotId(1),
+                ty: Type::I64,
+            });
+        }
+        let mut func = func_with(insts);
+        InstructionScheduler::run_on_function(&mut func);
+        let mem_order: Vec<String> = func.blocks[0]
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst {
+                Instruction::Store { val, .. } => Some(format!("store{}", val.0)),
+                Instruction::Load { dest, .. } => Some(format!("load{}", dest.0)),
+                _ => None,
+            })
+            .collect();
+        let mut expected = Vec::new();
+        for i in 0..50u32 {
+            expected.push(format!("store{}", 100 + i));
+            expected.push(format!("load{}", 200 + i));
+        }
+        assert_eq!(mem_order, expected);
+    }
+
+    #[test]
+    fn test_scheduler_large_independent_block() {
+        // Regression: dependency building compared every pair, so a
+        // block like this was O(n^2). It must simply complete with
+        // every instruction present exactly once.
+        let mut insts = Vec::new();
+        for i in 0..5000u32 {
+            insts.push(Instruction::ConstInt {
+                dest: ValueId(i + 1),
+                val: i as i64,
+                ty: Type::I64,
+            });
+            insts.push(Instruction::Store {
+                slot: SlotId(i + 1),
+                val: ValueId(i + 1),
+            });
+        }
+        let mut func = func_with(insts);
+        InstructionScheduler::run_on_function(&mut func);
+        assert_eq!(func.blocks[0].instructions.len(), 10000);
+    }
+
+    #[test]
+    fn test_scheduler_barrier_after_all_outstanding_stores() {
+        // Independent stores to distinct slots are not chained to
+        // each other; a call must still depend on every one, not
+        // only the most recent store.
+        let mut insts = Vec::new();
+        for i in 0..20u32 {
+            insts.push(Instruction::ConstInt {
+                dest: ValueId(i + 1),
+                val: i as i64,
+                ty: Type::I64,
+            });
+            insts.push(Instruction::Store {
+                slot: SlotId(i + 1),
+                val: ValueId(i + 1),
+            });
+        }
+        insts.push(Instruction::Call {
+            dest: None,
+            callee: "sink".into(),
+            args: Vec::new(),
+            ret_type: Type::Unit,
+        });
+        let mut func = func_with(insts);
+        InstructionScheduler::run_on_function(&mut func);
+        let call_pos = func.blocks[0]
+            .instructions
+            .iter()
+            .position(|inst| matches!(inst, Instruction::Call { .. }))
+            .unwrap();
+        let last_store_pos = func.blocks[0]
+            .instructions
+            .iter()
+            .rposition(|inst| matches!(inst, Instruction::Store { .. }))
+            .unwrap();
+        assert!(call_pos > last_store_pos);
     }
 }

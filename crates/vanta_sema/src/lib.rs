@@ -151,6 +151,11 @@ pub struct SemanticContext {
     pub local_storage_symbols: HashSet<SymbolId>,
     pub ref_provenances: HashMap<SymbolId, Provenance>,
     pub borrowed_sources: HashMap<SymbolId, SymbolId>,
+    /// Symbols whose borrow state is currently not `BorrowState::None`.
+    /// Lets borrow expiry touch only borrowed symbols instead of
+    /// scanning every variable state after each statement, which made
+    /// checking a function with n locals O(n^2).
+    borrowed_symbols: HashSet<SymbolId>,
 }
 
 impl Default for SemanticContext {
@@ -1500,6 +1505,30 @@ impl SemanticContext {
             local_storage_symbols: HashSet::new(),
             ref_provenances: HashMap::new(),
             borrowed_sources: HashMap::new(),
+            borrowed_symbols: HashSet::new(),
+        }
+    }
+
+    /// Clear borrow state for symbols no longer borrowed through a
+    /// live reference binding. Only symbols recorded in
+    /// `borrowed_symbols` can have a non-None borrow state, so this
+    /// is O(active borrows), not O(all locals).
+    fn expire_inactive_borrows(&mut self) {
+        if self.borrowed_symbols.is_empty() {
+            return;
+        }
+        let active_sources: HashSet<SymbolId> = self.borrowed_sources.values().copied().collect();
+        let expired: Vec<SymbolId> = self
+            .borrowed_symbols
+            .iter()
+            .copied()
+            .filter(|id| !active_sources.contains(id))
+            .collect();
+        for sym_id in expired {
+            if let Some(vs) = self.var_states.get_mut(&sym_id) {
+                vs.borrow = BorrowState::None;
+            }
+            self.borrowed_symbols.remove(&sym_id);
         }
     }
 
@@ -1871,6 +1900,7 @@ impl SemanticContext {
             // Drop variables going out of scope
             for (_, sym_id) in scope {
                 self.var_states.remove(&sym_id);
+                self.borrowed_symbols.remove(&sym_id);
                 self.local_storage_symbols.remove(&sym_id);
                 self.ref_provenances.remove(&sym_id);
                 if let Some(src_id) = self.borrowed_sources.remove(&sym_id) {
@@ -1883,6 +1913,9 @@ impl SemanticContext {
                             }
                         } else if vs.borrow == BorrowState::Exclusive {
                             vs.borrow = BorrowState::None;
+                        }
+                        if vs.borrow == BorrowState::None {
+                            self.borrowed_symbols.remove(&src_id);
                         }
                     }
                 }
@@ -5068,13 +5101,7 @@ impl SemanticAnalyzer {
                         self.ctx.borrowed_sources.insert(sym_id, src_id);
                     }
                 }
-                let active_sources: HashSet<SymbolId> =
-                    self.ctx.borrowed_sources.values().copied().collect();
-                for (sym_id, vs) in &mut self.ctx.var_states {
-                    if !active_sources.contains(sym_id) && vs.borrow != BorrowState::None {
-                        vs.borrow = BorrowState::None;
-                    }
-                }
+                self.ctx.expire_inactive_borrows();
             }
             Stmt::Assign {
                 target,
@@ -5246,13 +5273,7 @@ impl SemanticAnalyzer {
                         }
                     }
                 }
-                let active_sources: HashSet<SymbolId> =
-                    self.ctx.borrowed_sources.values().copied().collect();
-                for (sym_id, vs) in &mut self.ctx.var_states {
-                    if !active_sources.contains(sym_id) && vs.borrow != BorrowState::None {
-                        vs.borrow = BorrowState::None;
-                    }
-                }
+                self.ctx.expire_inactive_borrows();
             }
             Stmt::While {
                 cond,
@@ -5387,13 +5408,7 @@ impl SemanticAnalyzer {
             Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::Expr(expr) => {
                 self.check_expr(expr, diags);
-                let active_sources: HashSet<SymbolId> =
-                    self.ctx.borrowed_sources.values().copied().collect();
-                for (sym_id, vs) in &mut self.ctx.var_states {
-                    if !active_sources.contains(sym_id) && vs.borrow != BorrowState::None {
-                        vs.borrow = BorrowState::None;
-                    }
-                }
+                self.ctx.expire_inactive_borrows();
             }
         }
     }
@@ -6563,6 +6578,7 @@ impl SemanticAnalyzer {
                             );
                         }
 
+                        self.ctx.borrowed_symbols.insert(sym_id);
                         if let Some(vstate) = self.ctx.var_states.get_mut(&sym_id) {
                             if *is_mut {
                                 match vstate.borrow {
@@ -7241,6 +7257,7 @@ impl SemanticAnalyzer {
                         }
                         if let ExprKind::Ident(target_name) = &target.kind {
                             if let Some(sym_id) = self.ctx.lookup_symbol(target_name) {
+                                self.ctx.borrowed_symbols.insert(sym_id);
                                 if let Some(vs) = self.ctx.var_states.get_mut(&sym_id) {
                                     match vs.borrow {
                                         BorrowState::None => vs.borrow = BorrowState::Shared(1),
@@ -7516,6 +7533,7 @@ impl SemanticAnalyzer {
                             }
                             if let ExprKind::Ident(target_name) = &target.kind {
                                 if let Some(sym_id) = self.ctx.lookup_symbol(target_name) {
+                                    self.ctx.borrowed_symbols.insert(sym_id);
                                     if let Some(vs) = self.ctx.var_states.get_mut(&sym_id) {
                                         match vs.borrow {
                                             BorrowState::None => vs.borrow = BorrowState::Shared(1),
@@ -7551,6 +7569,7 @@ impl SemanticAnalyzer {
                             }
                             if let ExprKind::Ident(target_name) = &target.kind {
                                 if let Some(sym_id) = self.ctx.lookup_symbol(target_name) {
+                                    self.ctx.borrowed_symbols.insert(sym_id);
                                     if let Some(vs) = self.ctx.var_states.get_mut(&sym_id) {
                                         match vs.borrow {
                                             BorrowState::None => vs.borrow = BorrowState::Shared(1),
@@ -7609,6 +7628,7 @@ impl SemanticAnalyzer {
                             }
                             if let ExprKind::Ident(target_name) = &target.kind {
                                 if let Some(sym_id) = self.ctx.lookup_symbol(target_name) {
+                                    self.ctx.borrowed_symbols.insert(sym_id);
                                     if let Some(vs) = self.ctx.var_states.get_mut(&sym_id) {
                                         match vs.borrow {
                                             BorrowState::None => vs.borrow = BorrowState::Shared(1),
@@ -8971,5 +8991,59 @@ mod tests {
             .diagnostics()
             .iter()
             .any(|d| d.code == Some(codes::E0507_RECURSIVE_ENUM)));
+    }
+
+    fn analyze_src(src: String) -> DiagnosticBag {
+        let mut sm = SourceMap::new();
+        let id = sm.add_file("regression.va".into(), src);
+        let file = sm.get_file(id).unwrap();
+        let mut diags = DiagnosticBag::new();
+        let mut lexer = Lexer::new(&file);
+        let tokens = lexer.tokenize(&mut diags);
+        let mut parser = Parser::new(tokens);
+        let program = parser.parse_program(&mut diags);
+        let analyzer = SemanticAnalyzer::new();
+        let _ctx = analyzer.analyze(&program, &mut diags);
+        diags
+    }
+
+    #[test]
+    fn test_many_locals_with_borrow_expiry() {
+        // Regression: borrow expiry after each statement used to scan
+        // every variable state, making this O(n^2). It must stay
+        // correct: a live reference binding keeps its source borrowed,
+        // and many unrelated locals check clean.
+        let mut src =
+            String::from("fn main() -> i64 {\n    let mut x: i64 = 1;\n    let r = &x;\n");
+        for i in 0..2000 {
+            src.push_str(&format!("    let v{}: i64 = {};\n", i, i));
+        }
+        src.push_str("    return *r + v1999;\n}\n");
+        let diags = analyze_src(src);
+        assert!(
+            !diags.has_errors(),
+            "unexpected errors: {:?}",
+            diags
+                .diagnostics()
+                .iter()
+                .map(|d| &d.message)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn test_assign_while_borrowed_still_rejected_after_many_locals() {
+        let mut src =
+            String::from("fn main() -> i64 {\n    let mut x: i64 = 1;\n    let r = &x;\n");
+        for i in 0..500 {
+            src.push_str(&format!("    let v{}: i64 = {};\n", i, i));
+        }
+        src.push_str("    x = 2;\n    return *r;\n}\n");
+        let diags = analyze_src(src);
+        assert!(diags.has_errors());
+        assert!(diags
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("borrowed")));
     }
 }

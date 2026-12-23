@@ -51,6 +51,29 @@ pub enum OptLevel {
 
 pub struct OptimizationPipeline;
 
+/// Phase timer enabled by `VANTA_PASS_TIMING=1`, for diagnosing
+/// compile-time scaling. Zero output when unset.
+struct PassTimer {
+    enabled: bool,
+    last: std::time::Instant,
+}
+
+impl PassTimer {
+    fn new() -> Self {
+        Self {
+            enabled: std::env::var_os("VANTA_PASS_TIMING").is_some(),
+            last: std::time::Instant::now(),
+        }
+    }
+
+    fn lap(&mut self, phase: &str) {
+        if self.enabled {
+            eprintln!("pass-timing {} {:?}", phase, self.last.elapsed());
+        }
+        self.last = std::time::Instant::now();
+    }
+}
+
 impl OptimizationPipeline {
     /// Executes the optimization pipeline on a MIR program according to the chosen optimization level.
     /// Runs verification before and after all optimization passes.
@@ -177,6 +200,7 @@ impl OptimizationPipeline {
             return;
         }
 
+        let mut timer = PassTimer::new();
         // Verify pre-conditions
         MirVerifier::verify_program(program, diags);
         if diags.has_errors() {
@@ -188,6 +212,7 @@ impl OptimizationPipeline {
             TailCall::run_on_program(program);
         }
 
+        timer.lap("tail-call+verify");
         // Phase 1: Pre-inlining Global DCE, SROA, and early Mem2Reg
         if enable_global_dce {
             GlobalDce::run_on_program(program, is_executable);
@@ -206,16 +231,19 @@ impl OptimizationPipeline {
             }
         }
 
+        timer.lap("global-dce+sroa+mem2reg-early");
         // Phase 2: Interprocedural Constant Propagation
         if enable_ipa_constprop {
             IpaConstProp::run_on_program(program);
         }
 
+        timer.lap("ipa-constprop");
         // Phase 3: Conservative Function Inlining
         if enable_inline {
             Inliner::run_on_program(program);
         }
 
+        timer.lap("inlining");
         // Phase 4: Fixed-Point Intraprocedural Optimization on all functions
         for func in &mut program.functions {
             if enable_mem2reg {
@@ -301,6 +329,7 @@ impl OptimizationPipeline {
             }
         }
 
+        timer.lap("intraprocedural");
         // Phase 5: Post-Optimization Global DCE (removes functions made dead by inlining or constant folding)
         if enable_global_dce {
             GlobalDce::run_on_program(program, is_executable);
@@ -308,7 +337,9 @@ impl OptimizationPipeline {
             GlobalDce::prune_uncalled_std_functions(program);
         }
 
+        timer.lap("global-dce-post");
         // Verify post-conditions
         MirVerifier::verify_program(program, diags);
+        timer.lap("verify-post");
     }
 }

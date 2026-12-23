@@ -43,10 +43,26 @@ pub struct MirLowerer<'a> {
     terminator_spans: HashMap<BlockId, Span>,
     current_span: Span,
     vtables: Vec<VtableDef>,
+    /// Symbol type by declaration span, built once. Looking this up by
+    /// scanning every sema symbol for each `let` made lowering a
+    /// function with n locals O(n^2).
+    symbol_ty_by_span: HashMap<Span, Type>,
+    symbol_ty_by_name: HashMap<String, Type>,
+    string_index: HashMap<Vec<u8>, String>,
 }
 
 impl<'a> MirLowerer<'a> {
     pub fn new(sema: &'a SemanticContext) -> Self {
+        let mut symbol_ty_by_span = HashMap::with_capacity(sema.symbols.len());
+        let mut symbol_ty_by_name = HashMap::with_capacity(sema.symbols.len());
+        for sym in sema.symbols.values() {
+            symbol_ty_by_span
+                .entry(sym.span)
+                .or_insert_with(|| sym.ty.clone());
+            symbol_ty_by_name
+                .entry(sym.name.clone())
+                .or_insert_with(|| sym.ty.clone());
+        }
         Self {
             sema,
             next_val: 1,
@@ -68,17 +84,32 @@ impl<'a> MirLowerer<'a> {
             terminator_spans: HashMap::new(),
             current_span: Span::dummy(),
             vtables: Vec::new(),
+            symbol_ty_by_span,
+            symbol_ty_by_name,
+            string_index: HashMap::new(),
         }
     }
 
-    fn intern_string(&mut self, s: &str) -> String {
-        let bytes = s.as_bytes().to_vec();
-        for lit in &self.string_literals {
-            if lit.bytes == bytes {
-                return lit.symbol.clone();
-            }
+    /// Slot ids are issued sequentially from 1 within a function and
+    /// slots are never removed, so id - 1 is the slot's index.
+    fn slot_ref(&self, slot: SlotId) -> Option<&LocalSlot> {
+        match self.current_slots.get((slot.0 as usize).checked_sub(1)?) {
+            Some(s) if s.id == slot => Some(s),
+            _ => self.current_slots.iter().find(|s| s.id == slot),
         }
+    }
+
+    fn slot_ty(&self, slot: SlotId) -> Option<Type> {
+        self.slot_ref(slot).map(|s| s.ty.clone())
+    }
+
+    fn intern_string(&mut self, s: &str) -> String {
+        if let Some(symbol) = self.string_index.get(s.as_bytes()) {
+            return symbol.clone();
+        }
+        let bytes = s.as_bytes().to_vec();
         let symbol = format!(".Lstr_{}", self.string_literals.len());
+        self.string_index.insert(bytes.clone(), symbol.clone());
         self.string_literals.push(StringLiteral {
             symbol: symbol.clone(),
             bytes,
@@ -136,6 +167,13 @@ impl<'a> MirLowerer<'a> {
     }
 
     fn switch_to_block(&mut self, id: BlockId) {
+        // Block ids are dense from 1 within a function, append-only.
+        if let Some(pos) = (id.0 as usize).checked_sub(1) {
+            if self.current_blocks.get(pos).map(|b| b.id) == Some(id) {
+                self.current_block_idx = pos;
+                return;
+            }
+        }
         if let Some(pos) = self.current_blocks.iter().position(|b| b.id == id) {
             self.current_block_idx = pos;
         }
@@ -747,15 +785,10 @@ impl<'a> MirLowerer<'a> {
             .unwrap_or_else(|| {
                 if let ExprKind::Ident(name) = &array.kind {
                     if let Some(slot) = self.lookup_slot(name) {
-                        return self
-                            .current_slots
-                            .iter()
-                            .find(|s| s.id == slot)
-                            .map(|s| s.ty.clone())
-                            .unwrap_or(Type::Array {
-                                inner: Box::new(Type::I64),
-                                len: 0,
-                            });
+                        return self.slot_ty(slot).unwrap_or(Type::Array {
+                            inner: Box::new(Type::I64),
+                            len: 0,
+                        });
                     }
                 }
                 Type::Array {
@@ -929,13 +962,7 @@ impl<'a> MirLowerer<'a> {
                 let slot = self
                     .lookup_slot(name)
                     .unwrap_or_else(|| panic!("Undefined slot for variable '{}'", name));
-                let slot_ty = self
-                    .current_slots
-                    .iter()
-                    .find(|s| s.id == slot)
-                    .unwrap()
-                    .ty
-                    .clone();
+                let slot_ty = self.slot_ref(slot).unwrap().ty.clone();
 
                 if let Type::Ref { is_mut: _, inner } = &slot_ty {
                     if inner.is_trait_object() {
@@ -1035,12 +1062,7 @@ impl<'a> MirLowerer<'a> {
         let result = if !self.is_current_terminated() {
             if let Some(tail) = &block.expr {
                 if let ExprKind::Ident(tail_id) = &tail.kind {
-                    let ty = self.lookup_slot(tail_id).and_then(|s| {
-                        self.current_slots
-                            .iter()
-                            .find(|slot| slot.id == s)
-                            .map(|slot| slot.ty.clone())
-                    });
+                    let ty = self.lookup_slot(tail_id).and_then(|s| self.slot_ty(s));
                     if let Some(t) = ty {
                         if t.needs_drop(&self.sema.structs, &self.sema.enums) {
                             self.mark_moved(tail_id);
@@ -1092,16 +1114,13 @@ impl<'a> MirLowerer<'a> {
             Stmt::Let {
                 name, ty: _, init, ..
             } => {
-                let ty = if let Some(sym) = self.sema.symbols.values().find(|s| s.span == name.span)
-                {
-                    sym.ty.clone()
+                let ty = if let Some(ty) = self.symbol_ty_by_span.get(&name.span) {
+                    ty.clone()
                 } else if let Some(init_expr) = init {
                     if let Some(inferred) = self.sema.expr_types.get(&(init_expr as *const Expr)) {
                         inferred.clone()
-                    } else if let Some(sym) =
-                        self.sema.symbols.values().find(|s| s.name == name.name)
-                    {
-                        sym.ty.clone()
+                    } else if let Some(ty) = self.symbol_ty_by_name.get(&name.name) {
+                        ty.clone()
                     } else if let ExprKind::String(_) = &init_expr.kind {
                         Type::Ref {
                             is_mut: false,
@@ -1110,8 +1129,8 @@ impl<'a> MirLowerer<'a> {
                     } else {
                         Type::I64
                     }
-                } else if let Some(sym) = self.sema.symbols.values().find(|s| s.name == name.name) {
-                    sym.ty.clone()
+                } else if let Some(ty) = self.symbol_ty_by_name.get(&name.name) {
+                    ty.clone()
                 } else {
                     Type::I64
                 };
@@ -1326,11 +1345,7 @@ impl<'a> MirLowerer<'a> {
             } => {
                 if let ExprKind::Ident(name) = &target.kind {
                     if let Some(slot) = self.lookup_slot(name) {
-                        let slot_ty = self
-                            .current_slots
-                            .iter()
-                            .find(|s| s.id == slot)
-                            .map(|s| s.ty.clone());
+                        let slot_ty = self.slot_ty(slot);
                         if let Some(ty) = slot_ty {
                             if ty.is_trait_object() && *op == AssignOp::Eq {
                                 let trait_name = ty.trait_object_name().unwrap();
@@ -1360,11 +1375,7 @@ impl<'a> MirLowerer<'a> {
                     // If target is an ident whose type needs drop:
                     if let ExprKind::Ident(target_ident) = &target.kind {
                         if let Some(target_slot) = self.lookup_slot(target_ident) {
-                            let target_ty = self
-                                .current_slots
-                                .iter()
-                                .find(|s| s.id == target_slot)
-                                .map(|s| s.ty.clone());
+                            let target_ty = self.slot_ty(target_slot);
                             if let Some(t_ty) = target_ty {
                                 if t_ty.needs_drop(&self.sema.structs, &self.sema.enums) {
                                     let is_target_moved = self.drop_scopes.iter().any(|s| {
@@ -1387,11 +1398,7 @@ impl<'a> MirLowerer<'a> {
                     // If value is an ident whose type needs drop, it is moved!
                     if let ExprKind::Ident(val_ident) = &value.kind {
                         if let Some(src_slot) = self.lookup_slot(val_ident) {
-                            let src_ty = self
-                                .current_slots
-                                .iter()
-                                .find(|s| s.id == src_slot)
-                                .map(|s| s.ty.clone());
+                            let src_ty = self.slot_ty(src_slot);
                             if let Some(s_ty) = src_ty {
                                 if s_ty.needs_drop(&self.sema.structs, &self.sema.enums) {
                                     self.mark_moved(val_ident);
@@ -1651,12 +1658,7 @@ impl<'a> MirLowerer<'a> {
             Stmt::Return { value, span: _ } => {
                 let val_v = if let Some(e) = value {
                     if let ExprKind::Ident(ret_id) = &e.kind {
-                        let ty = self.lookup_slot(ret_id).and_then(|s| {
-                            self.current_slots
-                                .iter()
-                                .find(|slot| slot.id == s)
-                                .map(|slot| slot.ty.clone())
-                        });
+                        let ty = self.lookup_slot(ret_id).and_then(|s| self.slot_ty(s));
                         if let Some(t) = ty {
                             if t.needs_drop(&self.sema.structs, &self.sema.enums) {
                                 self.mark_moved(ret_id);
@@ -2042,11 +2044,7 @@ impl<'a> MirLowerer<'a> {
             }
             ExprKind::Ident(name) => {
                 if let Some(slot) = self.lookup_slot(name) {
-                    let slot_ty = self
-                        .current_slots
-                        .iter()
-                        .find(|s| s.id == slot)
-                        .map(|s| s.ty.clone());
+                    let slot_ty = self.slot_ty(slot);
                     let dest = self.new_value();
                     if let Some(Type::Array { .. } | Type::Struct(_) | Type::Enum(_)) = slot_ty {
                         self.emit(Instruction::SlotAddr { dest, slot });
@@ -2470,12 +2468,7 @@ impl<'a> MirLowerer<'a> {
                     .unwrap_or_else(|| {
                         if let ExprKind::Ident(name) = &target.kind {
                             if let Some(slot) = self.lookup_slot(name) {
-                                return self
-                                    .current_slots
-                                    .iter()
-                                    .find(|s| s.id == slot)
-                                    .map(|s| s.ty.clone())
-                                    .unwrap_or(Type::Unit);
+                                return self.slot_ty(slot).unwrap_or(Type::Unit);
                             }
                         }
                         Type::Unit
@@ -3589,7 +3582,7 @@ impl<'a> MirLowerer<'a> {
         // If expr is an identifier that already holds a trait object:
         if let ExprKind::Ident(name) = &expr.kind {
             if let Some(slot) = self.lookup_slot(name) {
-                if let Some(s) = self.current_slots.iter().find(|s| s.id == slot) {
+                if let Some(s) = self.slot_ref(slot) {
                     if s.ty.is_trait_object() {
                         let dest_ptr = self.new_value();
                         let dest_vtable = self.new_value();
@@ -4093,7 +4086,7 @@ impl<'a> MirLowerer<'a> {
                     is_slice = true;
                 } else if let ExprKind::Ident(name) = &arg.kind {
                     if let Some(slot) = self.lookup_slot(name) {
-                        if let Some(s) = self.current_slots.iter().find(|s| s.id == slot) {
+                        if let Some(s) = self.slot_ref(slot) {
                             if s.ty.is_trait_object() {
                                 trait_target_name = s.ty.trait_object_name().map(|s| s.to_string());
                             } else if s.ty.is_str_slice() || s.ty.is_slice() {
@@ -4685,7 +4678,7 @@ impl<'a> MirLowerer<'a> {
                 }
             } else if let ExprKind::Ident(name) = &inner.kind {
                 if let Some(slot) = self.lookup_slot(name) {
-                    if let Some(s) = self.current_slots.iter().find(|s| s.id == slot) {
+                    if let Some(s) = self.slot_ref(slot) {
                         inner_ty = s.ty.clone();
                     }
                 }
